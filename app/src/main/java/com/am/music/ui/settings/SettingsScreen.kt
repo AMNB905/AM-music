@@ -107,6 +107,8 @@ fun SettingsScreen(
     // 占用还在统计 / 正在清理哪一项：给行内一句状态，别让按钮点了没反应
     var snapshotReady by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf<String?>(null) }
+    // 会「删掉东西」的清理先问一句：误触一下删光几百 MB 下载，是不可撤销的
+    var pendingClear by remember { mutableStateOf<ConfirmClear?>(null) }
     // 已下载（用户主动下载，不随缓存清理消失）的真实占用
     var downloadBytes by remember { mutableStateOf<Long?>(null) }
     // 手动「检查更新」查到新版本后，用同一套应用内更新弹窗（不跳浏览器）
@@ -404,7 +406,10 @@ fun SettingsScreen(
                 },
                 action = "清理",
                 onAction = {
-                    scope.launch {
+                    pendingClear = ConfirmClear(
+                        title = "清理已下载？",
+                        message = "会删掉全部 ${formatBytes(downloadBytes ?: 0L)} 的下载文件。之后要重新下载，离线时这些歌就听不了了。",
+                    ) {
                         clearing = "已下载"
                         container.downloadsRepository.clearAll()
                         downloadBytes = container.downloadsRepository.totalBytes()
@@ -417,11 +422,14 @@ fun SettingsScreen(
                 subtitle = when {
                     clearing == "一键清理" -> "正在清理…"
                     !snapshotReady -> "正在统计占用…"
-                    else -> "${formatBytes(cacheSnapshot.totalBytes)} · 音频封面歌词一起清"
+                    else -> "${formatBytes(cacheSnapshot.totalBytes)} · 音频/封面/歌词 + 榜单推荐快照"
                 },
                 action = "全清",
                 onAction = {
-                    scope.launch {
+                    pendingClear = ConfirmClear(
+                        title = "一键清理缓存？",
+                        message = "会清掉音频、封面、歌词缓存和榜单/每日推荐快照（共 ${formatBytes(cacheSnapshot.totalBytes)}）。听过的歌下次要重新加载，已下载的歌不受影响。",
+                    ) {
                         clearing = "一键清理"
                         container.cacheRepository.clearAll()
                         cacheSnapshot = container.cacheRepository.snapshot()
@@ -536,7 +544,31 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(24.dp + bottomBarInset()))
     }
+
+    pendingClear?.let { pending ->
+        AmAlertDialog(
+            onDismissRequest = { pendingClear = null },
+            title = { Text(pending.title, style = MaterialTheme.typography.titleMedium) },
+            text = { Text(pending.message, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingClear = null
+                    scope.launch { pending.run() }
+                }) { Text("清理") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClear = null }) { Text("取消") }
+            },
+        )
+    }
 }
+
+/** 清理前置确认的内容：说什么、点了之后做什么。 */
+private data class ConfirmClear(
+    val title: String,
+    val message: String,
+    val run: suspend () -> Unit,
+)
 
 /**
  * 一个可收起的分组。

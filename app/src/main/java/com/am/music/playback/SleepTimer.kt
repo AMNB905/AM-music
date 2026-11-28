@@ -1,5 +1,6 @@
 package com.am.music.playback
 
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,13 +44,20 @@ class SleepTimer(
             return
         }
         job?.cancel()
+        val totalMs = minutes * 60_000L
         _remainingSeconds.value = minutes * 60L
+        // 倒计时按「墙钟」算，不按「delay 被调用了几次」：Doze / 后台冻结时 delay 会被推迟，
+        // 逐次 -1 会让 30 分钟变成 40 分钟；用截止时间戳则醒来一次就把差额补回来。
         job = scope.launch {
-            while (_remainingSeconds.value > 0L) {
-                delay(1_000L)
-                _remainingSeconds.update { (it - 1L).coerceAtLeast(0L) }
+            val deadline = SystemClock.elapsedRealtime() + totalMs
+            while (true) {
+                val leftMs = deadline - SystemClock.elapsedRealtime()
+                if (leftMs <= 0L) break
+                _remainingSeconds.value = (leftMs + 999L) / 1_000L
+                delay(minOf(leftMs, 1_000L))
             }
             // 先清零再回调，设置页那一行当场从「还剩 00:01」变回「未开启」
+            _remainingSeconds.value = 0L
             runCatching { onExpire() }
         }
     }

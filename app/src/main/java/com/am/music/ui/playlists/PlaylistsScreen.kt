@@ -65,6 +65,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.am.music.AppContainer
+import com.am.music.playback.PlaybackNotice
 import com.am.music.data.db.PlaylistWithCount
 import com.am.music.data.playlist.PlaylistCovers
 import com.am.music.ui.components.MotionIconButton
@@ -129,8 +130,13 @@ fun PlaylistsScreen(
                 }
             }
             preparingCover = false
-            // 选完先不关掉「要改哪个歌单」的记忆，裁剪确认时才写库
-            if (bitmap != null) cropSource = bitmap else coverTarget = null
+            // 选完先不关掉「要改哪个歌单」的记忆，裁剪确认时才写库。
+            // 读不出来别静默关掉选择器（那等于白选一次），说一句、留在原地换一张。
+            if (bitmap != null) {
+                cropSource = bitmap
+            } else {
+                PlaybackNotice.brief("这张读不出来（格式不支持或文件损坏），换一张试试")
+            }
         }
     }
 

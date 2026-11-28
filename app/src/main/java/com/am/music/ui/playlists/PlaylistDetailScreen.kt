@@ -266,7 +266,14 @@ fun PlaylistDetailScreen(
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("全部播放")
+                        // 搜索态下按钮实际只播命中的几首，文案得跟着说真话
+                        Text(
+                            if (searching && query.isNotBlank() && displaySongs.isNotEmpty()) {
+                                "播放这 ${displaySongs.size} 首"
+                            } else {
+                                "全部播放"
+                            }
+                        )
                     }
                 }
                 val noResult = searching && !computing && query.isNotBlank() && displaySongs.isEmpty()

@@ -95,6 +95,13 @@ object MediaCache {
      * 用户切过音质时，上一档的整首缓存同样能脱网播。
      * 传 context 是为了在「冷启动 + 离线、还没播过任何歌」时也能把缓存索引建起来。
      */
+    /** 当前设置这一档是否整首都在：只认指定档位，用来判断「要不要回源取新档」。 */
+    fun exactQuality(songKey: String, quality: String, context: Context? = null): String? {
+        val cache: Cache = instance ?: context?.let { get(it) } ?: return null
+        val key = cacheKey(songKey, quality)
+        return if (isFullyCached(key)) quality else null
+    }
+
     fun cachedQuality(songKey: String, preferred: String?, context: Context? = null): String? {
         val cache: Cache = instance ?: context?.let { get(it) } ?: return null
         val preferredKey = preferred?.takeIf { it.isNotBlank() }?.let { cacheKey(songKey, it) }

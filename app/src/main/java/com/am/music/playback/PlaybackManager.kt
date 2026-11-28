@@ -131,6 +131,13 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     /** 缓冲看门狗：卡住不动也要说话，别等 Media3 自己超时。 */
     private var bufferJob: Job? = null
 
+    /**
+     * 断网/重连失败后的自动重试：退避几次就收手，网络回来时自己接上，
+     * 而不是让用户对着「连不上服务器」干等。
+     */
+    private var autoRetryJob: Job? = null
+    private var autoRetryCount = 0
+
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
@@ -224,12 +231,13 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         }
 
         val connected = controller ?: return
+        cancelAutoRetry()
         virtual = prepared
         vIndex = base
         unshuffled = null
         jumpToken++
         win.clear()
-        win += WinItem(safeIndex, song)
+        win += WinItem(base, song)
         connected.setMediaItems(listOf(song.toMediaItem(settings.qualityValue)), 0, 0L)
         connected.prepare()
         connected.play()
@@ -404,10 +412,12 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
     fun next() {
         if (virtual.isEmpty()) return
+        cancelAutoRetry()
         jumpTo((vIndex + 1) % virtual.size)
     }
 
     fun previous() {
+        cancelAutoRetry()
         val connected = controller ?: return
         // 放了一会儿再按上一首 = 重放这一首（各家播放器的老规矩）
         if (connected.currentPosition > 3_000L) {
@@ -824,10 +834,12 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             }
             val url = runCatching { resolver(song) }.getOrNull()
             if (url.isNullOrBlank()) {
-                if (wasPlaying) toast("连不上服务器，检查下网络")
+                if (wasPlaying) toast("连不上服务器，稍后自动再试")
                 recoveringKey = null
+                scheduleAutoRetry(song)
                 return@launch
             }
+            autoRetryCount = 0
             val fresh = song.copy(uri = Uri.parse(url), streamUrl = url, cachedQuality = null)
             val cIndex = controllerIndexOf(vIndex)
             if (cIndex >= 0) {
@@ -846,6 +858,27 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             recoveringKey = null
             syncState()
         }
+    }
+
+    /** 失败后按 6s / 12s / 18s 退避重试三次；换歌或用户主动操作时取消。 */
+    private fun scheduleAutoRetry(song: Song) {
+        if (autoRetryCount >= AUTO_RETRY_MAX) return
+        autoRetryJob?.cancel()
+        autoRetryCount += 1
+        val attempt = autoRetryCount
+        autoRetryJob = scope.launch {
+            delay(6_000L * attempt)
+            val current = _state.value.currentSong ?: return@launch
+            if (current.key != song.key) return@launch
+            if (controller?.isPlaying == true) return@launch
+            recover(prefix = "自动重试")
+        }
+    }
+
+    private fun cancelAutoRetry() {
+        autoRetryJob?.cancel()
+        autoRetryJob = null
+        autoRetryCount = 0
     }
 
     // ------------------------------------------------------------------ 状态同步
@@ -946,5 +979,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
         /** 签失败之后的冷却：这段时间不再试同一首。 */
         private const val FAIL_TTL_MS = 60 * 1000L
+
+        /** 断网后自动重试几次：退避 6s / 12s / 18s，够等到网络回来，又不会一直打接口。 */
+        private const val AUTO_RETRY_MAX = 3
     }
 }

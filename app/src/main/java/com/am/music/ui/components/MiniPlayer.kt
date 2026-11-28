@@ -246,13 +246,8 @@ fun MiniPlayer(
                     .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AlbumArt(
-                    uri = song.albumArtUri,
-                    size = 38.dp,
-                    shape = RoundedCornerShape(2.dp),
-                )
-                Spacer(Modifier.width(12.dp))
-                // 换歌时标题淡出淡入 + 从下方轻推上来，眼睛能跟上「换了一首」这件事
+                // 封面和标题一起换：之前封面在这层 AnimatedContent 外面，
+                // 换歌时文字在动、封面却瞬换，第一眼看到的那块反而最生硬。
                 AnimatedContent(
                     targetState = song,
                     transitionSpec = {
@@ -264,20 +259,28 @@ fun MiniPlayer(
                     modifier = Modifier.weight(1f),
                     label = "miniMeta",
                 ) { current ->
-                    Column {
-                        Text(
-                            text = current.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AlbumArt(
+                            uri = current.albumArtUri,
+                            size = 38.dp,
+                            shape = RoundedCornerShape(2.dp),
                         )
-                        Text(
-                            text = current.artist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = current.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = current.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 // 队列进度：12/700 一眼知道听到哪儿了，点一下直接进队列

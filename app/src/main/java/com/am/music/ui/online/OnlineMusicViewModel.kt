@@ -8,6 +8,7 @@ import com.am.music.data.model.Song
 import com.am.music.data.online.DiscoverFeed
 import com.am.music.data.online.OnlinePlaylist
 import com.am.music.ui.components.PlaybackPending
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -51,6 +52,9 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
 
     /** 关键词 → 两个平台的结果。同一个词再搜、或切音源重看结果，都不必重新请求。 */
     private val searchByKeyword = mutableMapOf<String, List<SearchGroup>>()
+
+    /** 正在跑的那次搜索；新搜索先取消它，避免旧结果回写。 */
+    private var searchJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         OnlineUiState(searchHistory = container.searchHistoryRepository.recent())
@@ -102,12 +106,15 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
 
     fun search() {
         val keyword = _uiState.value.query.trim()
-        if (keyword.isEmpty() || _uiState.value.isSearching) return
+        if (keyword.isEmpty()) return
         val platform = _uiState.value.platform
-        val history = container.searchHistoryRepository.push(keyword)
         val memo = searchByKeyword[keyword]
+        // 新搜索立刻顶掉上一次：旧请求即使已经发出也不许再回写状态，
+        // 否则「改词之后搜不动」「isSearching 卡在 true」都会在这里发生。
+        searchJob?.cancel()
         if (memo != null) {
             // 搜过的词直接出结果（含两个音源），不再等一次网络
+            val history = container.searchHistoryRepository.push(keyword)
             _uiState.update {
                 it.copy(
                     isSearching = false,
@@ -125,33 +132,62 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
                 isSearching = true,
                 message = null,
                 openedPlaylist = null,
-                searchHistory = history,
                 searchGroups = emptyList(),
                 songs = emptyList(),
             )
         }
-        viewModelScope.launch {
-            val groups = searchBothPlatforms(keyword)
-            searchByKeyword[keyword] = groups
+        searchJob = viewModelScope.launch {
+            val outcome = searchBothPlatforms(keyword)
             if (_uiState.value.query.trim() != keyword) return@launch
-            val ordered = reorder(groups, _uiState.value.platform)
+            val ordered = reorder(outcome.groups, _uiState.value.platform)
             val total = ordered.sumOf { it.songs.size }
+            // 请求失败和「真的没有这首歌」是两件事：失败的词不写缓存，
+            // 不然弱网抖一次，这个词在这次进程里就永远「查无此歌」了。
+            if (outcome.anySuccess) searchByKeyword[keyword] = outcome.groups
+            val history = if (total > 0) container.searchHistoryRepository.push(keyword) else _uiState.value.searchHistory
             _uiState.update {
                 it.copy(
                     isSearching = false,
                     searchGroups = ordered,
                     songs = flatten(ordered),
-                    message = if (total == 0) "两个源都没找到「$keyword」，换个词" else null,
+                    searchHistory = history,
+                    message = when {
+                        total > 0 -> null
+                        !outcome.anySuccess -> "网络不稳，没取到结果 · 点重试再搜一次"
+                        else -> "两个源都没找到「$keyword」，换个词"
+                    },
                 )
             }
         }
     }
 
+    /** 清空搜索框：结果、提示、请求一起收掉，不要留着上一次的搜索结果和骨架。 */
+    fun resetSearch() {
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                query = "",
+                isSearching = false,
+                searchGroups = emptyList(),
+                songs = emptyList(),
+                message = null,
+            )
+        }
+    }
+
     /** 两个音源并行搜，谁都慢都不拖累另一个；一个为空也照常显示另一个的结果。 */
-    private suspend fun searchBothPlatforms(keyword: String): List<SearchGroup> = coroutineScope {
-        OnlinePlatform.entries.map { platform ->
-            async { SearchGroup(platform, runCatching { repository.search(keyword, platform) }.getOrDefault(emptyList())) }
-        }.awaitAll().filter { it.songs.isNotEmpty() }
+    private data class SearchOutcome(val groups: List<SearchGroup>, val anySuccess: Boolean)
+
+    private suspend fun searchBothPlatforms(keyword: String): SearchOutcome = coroutineScope {
+        val results = OnlinePlatform.entries.map { platform ->
+            async { platform to runCatching { repository.search(keyword, platform) } }
+        }.awaitAll()
+        val groups = results.mapNotNull { (platform, result) ->
+            result.getOrNull()?.takeIf { it.isNotEmpty() }?.let { SearchGroup(platform, it) }
+        }
+        // 只要有一个源真的回了（哪怕是空列表），这次搜索就算「成功」；
+        // 两个源都抛异常才是网络/接口失败。
+        SearchOutcome(groups, results.any { it.second.isSuccess })
     }
 
     /** 选中的音源排前面，另一源跟在后面；两个都没内容时保持空。 */

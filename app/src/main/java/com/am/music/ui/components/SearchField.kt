@@ -100,6 +100,19 @@ fun SearchField(
                 }
             },
         )
+        if (onSearch != null && query.isNotEmpty()) {
+            // 输入之后「搜索」不再是清空 × 的替代品，两个都在：
+            // 能靠输入法回车提交，也能抬手点一下，不用先清空再重打。
+            Text(
+                text = "搜索",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .pressFeedback(scale = 0.96f, haptic = true)
+                    .clickable(onClick = submit)
+                    .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            )
+        }
         if (query.isNotEmpty()) {
             // 清空按钮弹出来（不是突然多一格），按下会缩
             IconAppear(visible = true) {

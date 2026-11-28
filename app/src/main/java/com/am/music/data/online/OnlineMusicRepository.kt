@@ -301,9 +301,15 @@ class RemoteOnlineMusicRepository(
      * 播放器按 customCacheKey 从磁盘读，不碰网络，也不等解析直链。
      * 这就是「有本地缓存优先走本地缓存」的入口。
      */
-    private fun cachedPlayback(song: Song): Song? {
+    private fun cachedPlayback(song: Song, exactQuality: Boolean = true): Song? {
         val preferred = settings.qualityValue
-        val quality = MediaCache.cachedQuality(song.key, preferred, context) ?: return null
+        // 在线优先用「用户选的那一档」：别的档位虽然也有缓存，但码率和设置不符，
+        // 用户切到无损却听到 128k，会以为是设置没生效。离线兜底时才回退任意档。
+        val quality = if (exactQuality) {
+            MediaCache.exactQuality(song.key, preferred, context)
+        } else {
+            MediaCache.cachedQuality(song.key, preferred, context)
+        } ?: return null
         return song.copy(
             uri = MediaCache.placeholderUri(song.key, quality),
             streamUrl = null,
@@ -326,7 +332,7 @@ class RemoteOnlineMusicRepository(
         // 下载过的一律走本地文件：离线首选，也免得白解析一条迟早过期的直链
         downloads?.offlineCopy(song)?.let { return it }
         cachedPlayback(song)?.let { return it }
-        val url = streamUrl(song) ?: return cachedPlayback(song)
+        val url = streamUrl(song) ?: return cachedPlayback(song, exactQuality = false)
         return song.copy(streamUrl = url, uri = Uri.parse(url))
     }
 

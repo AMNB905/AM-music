@@ -142,7 +142,10 @@ fun OnlineMusicScreen(
                                 keyboard?.hide()
                                 viewModel.search()
                             },
-                            onClear = { viewModel.onQueryChange("") },
+                            onClear = {
+                                keyboard?.hide()
+                                viewModel.resetSearch()
+                            },
                             placeholder = "搜索歌曲、歌手",
                         )
 

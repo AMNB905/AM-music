@@ -25,8 +25,14 @@ object PlaybackResume {
     private const val KEY_QUEUE = "queue"
     private const val KEY_INDEX = "index"
 
-    /** 队列最多存这么多首：太长的队列塞进 SharedPreferences 会拖慢启动。 */
-    const val MAX_QUEUE = 120
+    /**
+     * 队列最多存这么多首。
+     *
+     * 之前是 120：700 首的歌单被杀进程后只剩「当前前 40 + 后 80」，用户直接感知为「队列丢了」。
+     * 队列 JSON 只在队列本身变化时写（位置更新只写一个 long），2000 首 ≈ 几百 KB，
+     * 冷启动解析一次几十毫秒，换来「重启后队列还是原来那条」。
+     */
+    const val MAX_QUEUE = 2000
 
     data class Snapshot(
         val queue: List<Song>,
@@ -35,26 +41,32 @@ object PlaybackResume {
     )
 
     private var savedQueueHash: Int = 0
+    private var savedIndex: Int = -1
 
     fun save(context: Context, song: Song?, positionMs: Long, queue: List<Song>, index: Int) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (song == null) {
             prefs.edit().clear().apply()
             savedQueueHash = 0
+            savedIndex = -1
             return
         }
         val trimmed = queue.take(MAX_QUEUE)
         val safeIndex = index.coerceIn(0, (trimmed.size - 1).coerceAtLeast(0))
         val hash = trimmed.hashCode()
         val editor = prefs.edit().putLong(KEY_POSITION, positionMs.coerceAtLeast(0L))
-        if (hash != savedQueueHash || !prefs.contains(KEY_QUEUE)) {
+        val queueChanged = hash != savedQueueHash || !prefs.contains(KEY_QUEUE)
+        // 在同一个队列里切歌时队列哈希不变，但「当前是第几首」变了；
+        // 只按队列哈希写会把 KEY_INDEX 永远停在第一次的值，重启就接着放错的那首。
+        if (queueChanged || safeIndex != savedIndex) {
             savedQueueHash = hash
-            editor
-                .putInt(KEY_INDEX, safeIndex)
-                .putString(KEY_SONG, song.toJson().toString())
-                .putString(KEY_QUEUE, JSONArray().apply {
-                    trimmed.forEach { put(it.toJson()) }
-                }.toString())
+            savedIndex = safeIndex
+            editor.putInt(KEY_INDEX, safeIndex).putString(KEY_SONG, song.toJson().toString())
+        }
+        if (queueChanged) {
+            editor.putString(KEY_QUEUE, JSONArray().apply {
+                trimmed.forEach { put(it.toJson()) }
+            }.toString())
         }
         editor.apply()
     }

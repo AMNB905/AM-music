@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -135,20 +136,6 @@ fun PlayerScreen(
         )
     }
 
-    if (song != null && clearScreen) {
-        ClearScreenPlayer(
-            song = song,
-            showLyrics = showLyrics,
-            lyricsState = lyricsState,
-            positionMs = state.positionMs,
-            isPlaying = state.isPlaying,
-            onSeek = viewModel::seekTo,
-            onAlignLine = viewModel::alignLyricLine,
-            onExit = { clearScreen = false },
-        )
-        return
-    }
-
     Box(modifier = modifier.fillMaxSize()) {
         // 环境底：当前封面放大虚化铺满，换歌时整屏颜色跟着交叉淡入
         if (song != null) {
@@ -266,6 +253,28 @@ fun PlayerScreen(
             )
 
             Spacer(Modifier.height(28.dp))
+        }
+
+        // 清屏不再整页硬切：盖一层淡入的「只剩封面/歌词」，
+        // 退出时再淡出去，和播放页其他进出是同一套手感
+        AnimatedVisibility(
+            visible = clearScreen && song != null,
+            enter = fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.985f),
+            exit = fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.985f),
+        ) {
+            val clearSong = song
+            if (clearSong != null) {
+                ClearScreenPlayer(
+                    song = clearSong,
+                    showLyrics = showLyrics,
+                    lyricsState = lyricsState,
+                    positionMs = state.positionMs,
+                    isPlaying = state.isPlaying,
+                    onSeek = viewModel::seekTo,
+                    onAlignLine = viewModel::alignLyricLine,
+                    onExit = { clearScreen = false },
+                )
+            }
         }
     }
 }

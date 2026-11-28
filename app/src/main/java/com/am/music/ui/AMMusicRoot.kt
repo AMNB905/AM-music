@@ -6,7 +6,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
@@ -76,6 +79,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -238,10 +242,19 @@ fun AMMusicRoot(container: AppContainer) {
             ContextCompat.checkSelfPermission(context, audioPermission) == PackageManager.PERMISSION_GRANTED
         )
     }
+    // 系统已「永久拒绝」时再点授予，授权弹窗不会再出现。这里补一句说明 + 一键跳设置，
+    // 否则用户只会觉得那个按钮坏了。
+    var showPermissionSettings by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         hasAudioPermission = results[audioPermission] == true
+        val activity = context.findActivity()
+        if (!hasAudioPermission && activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, audioPermission)
+        ) {
+            showPermissionSettings = true
+        }
     }
     LaunchedEffect(Unit) {
         if (!hasAudioPermission) {
@@ -524,7 +537,7 @@ fun AMMusicRoot(container: AppContainer) {
     }
 
     val feed = announcementFeed
-    if (showAnnouncement && feed != null && !(showUpdate && updateForced)) {
+    if (showAnnouncement && feed != null && !showUpdate) {
         AnnouncementDialog(
             feed = feed,
             onDismiss = { showAnnouncement = false },
@@ -549,6 +562,32 @@ fun AMMusicRoot(container: AppContainer) {
                     container.updateChecker.snooze(pendingUpdate)
                     showUpdate = false
                 }
+            },
+        )
+    }
+
+    if (showPermissionSettings) {
+        AmAlertDialog(
+            onDismissRequest = { showPermissionSettings = false },
+            title = { Text("需要音频权限", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Text(
+                    "系统里已经拒绝过一次，这里再点不会弹窗了。去应用设置把「音乐和音频」权限允许，就能扫描本机的歌。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPermissionSettings = false
+                    val intent = Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}"),
+                    )
+                    runCatching { context.startActivity(intent) }
+                }) { Text("去设置") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPermissionSettings = false }) { Text("以后再说") }
             },
         )
     }

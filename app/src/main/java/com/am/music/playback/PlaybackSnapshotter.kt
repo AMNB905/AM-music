@@ -47,7 +47,7 @@ class PlaybackSnapshotter(context: Context) {
 
     fun load(): PlaybackResume.Snapshot? = PlaybackResume.load(appContext)
 
-    /** 700 首的歌单没法整条落盘：截当前前后一段，顺序仍然是对的。 */
+    /** 超过上限（2000 首）才截当前前后一段；正常歌单不再被截。 */
     private fun trim(queue: List<com.am.music.data.model.Song>, index: Int): Pair<List<com.am.music.data.model.Song>, Int> {
         if (queue.size <= PlaybackResume.MAX_QUEUE) return queue to index
         val start = (index - HEAD_KEEP).coerceIn(0, (queue.size - PlaybackResume.MAX_QUEUE).coerceAtLeast(0))
@@ -59,6 +59,6 @@ class PlaybackSnapshotter(context: Context) {
         const val PERSIST_INTERVAL_MS = 3_000L
 
         /** 截断时当前曲目前面留几首：够往回切几下，又不至于占满预算。 */
-        const val HEAD_KEEP = 40
+        const val HEAD_KEEP = 400
     }
 }
