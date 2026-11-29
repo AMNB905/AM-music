@@ -72,7 +72,7 @@ internal fun FloatingLyricsSettingsGroup() {
         initiallyExpanded = false,
     ) {
         Text(
-            text = "歌词浮在别的 App 上面，跟着播放走。拖着放，点一下回播放页，长按关掉。",
+            text = "歌词浮在其他应用上方。拖动移位，点按回播放页。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 24.dp),
@@ -108,15 +108,14 @@ internal fun FloatingLyricsSettingsGroup() {
             )
         }
         Text(
-            text = "只显示当前行和下一行；暂停时留在原位，切歌自动换词。",
+            text = "只显示当前行和下一行。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
         )
 
         Text(
-            text = "锁定后这块不接收触摸：点击、滑动直接落到下面的 App，位置也拖不动。" +
-                "歌词条压在阅读或滚动区域上方时开这个。",
+            text = "锁定后不接收触摸，点击滑动穿透到下面的应用。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
@@ -139,7 +138,7 @@ internal fun FloatingLyricsSettingsGroup() {
         }
         if (locked) {
             Text(
-                text = "锁定时别指望长按关闭——要关掉或挪位置，先在这里点「可拖动」。",
+                text = "锁定时无法长按关闭，先点「可拖动」。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
@@ -158,7 +157,7 @@ internal fun FloatingLyricsSettingsGroup() {
             modifier = Modifier.padding(horizontal = 24.dp),
         )
         Text(
-            text = "没有底色，只有字和一圈阴影，所以挑个压在你常用壁纸上还看得清的颜色。",
+            text = "只有字和阴影，选个在壁纸上看得清的颜色。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),

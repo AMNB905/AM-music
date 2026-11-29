@@ -189,7 +189,7 @@ fun PlaylistDetailScreen(
             }
             1 -> EmptyState(
                 title = "歌单还是空的",
-                subtitle = "点右上角「添加歌曲」，从本地或在线挑几首",
+                subtitle = "从本地或在线添加歌曲",
             )
             else -> Column(Modifier.fillMaxSize()) {
                 // 搜索条从标题栏下面「展开」：高度和透明度一起动，不是突然多出一行
@@ -235,8 +235,8 @@ fun PlaylistDetailScreen(
                 }
 
                 val countText = when {
-                    !searching -> "${uiState.songs.size} 首 · 拖右边手柄排序"
-                    query.isBlank() -> "${uiState.songs.size} 首 · 输入关键词开始搜"
+                    !searching -> "${uiState.songs.size} 首"
+                    query.isBlank() -> "${uiState.songs.size} 首"
                     computing -> "正在筛选…"
                     else -> "找到 ${displaySongs.size} 首 · 共 ${uiState.songs.size} 首"
                 }
@@ -280,7 +280,7 @@ fun PlaylistDetailScreen(
                 if (noResult) {
                     EmptyState(
                         title = "没找到「$query」",
-                        subtitle = "换个歌名、歌手或专辑试试",
+                        subtitle = "换个词试试",
                         modifier = Modifier.weight(1f),
                     )
                 } else LazyColumn(

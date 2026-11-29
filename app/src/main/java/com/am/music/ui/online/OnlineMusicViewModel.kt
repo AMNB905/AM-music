@@ -153,8 +153,8 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
                     searchHistory = history,
                     message = when {
                         total > 0 -> null
-                        !outcome.anySuccess -> "网络不稳，没取到结果 · 点重试再搜一次"
-                        else -> "两个源都没找到「$keyword」，换个词"
+                        !outcome.anySuccess -> "网络不稳，点重试"
+                        else -> "没找到「$keyword」，换个词"
                     },
                 )
             }
@@ -282,7 +282,7 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
             }
             if (resolved == null) {
                 _uiState.update {
-                    it.copy(message = "放不了：可能要 VIP 或没版权；离线只能放缓存/本地的歌")
+                    it.copy(message = "放不了：可能没有版权或需要 VIP")
                 }
                 return@launch
             }

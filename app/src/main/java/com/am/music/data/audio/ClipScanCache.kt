@@ -43,7 +43,7 @@ class ClipScanCache(private val dir: File) {
         return ClipRecognize(
             song = hits.first().song,
             clip = clip,
-            message = "上次已经识别过这条，直接给结果（要重新听一遍就再点一次识别）",
+            message = "识别过这条，直接给结果",
             hits = hits,
         )
     }

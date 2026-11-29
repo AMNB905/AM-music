@@ -180,7 +180,7 @@ fun RankingScreen(
                 Column(Modifier.fillMaxWidth().height(240.dp)) {
                     EmptyState(
                         title = "这个榜单没拿到",
-                        subtitle = "上游限流或暂时挂了，待会儿再试。",
+                        subtitle = "稍后再试",
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(

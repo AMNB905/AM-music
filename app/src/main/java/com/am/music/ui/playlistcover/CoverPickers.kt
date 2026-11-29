@@ -150,7 +150,7 @@ fun MediaPickerDialog(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         Text(
-                            text = "读不到相册。需要「照片和视频」权限才能列出素材。",
+                            text = "没有相册权限",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -252,7 +252,7 @@ private fun MediaGrid(isVideo: Boolean, onPick: (MediaEntry) -> Unit) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             // 只列最近 400 条：相册动辄几千张，全列出来既慢也没人翻到底
             Text(
-                text = "只列最近的素材，找不到就先用相册裁好再回来",
+                text = "只显示最近的素材",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(6.dp),
@@ -295,7 +295,7 @@ fun CoverCropDialog(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "双指缩放、单指拖动，框里的就是封面",
+                    text = "双指缩放，单指拖动",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),

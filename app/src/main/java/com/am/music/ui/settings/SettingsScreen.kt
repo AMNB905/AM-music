@@ -189,9 +189,9 @@ fun SettingsScreen(
             Spacer(Modifier.height(2.dp))
             Text(
                 text = if (mixWithOthers) {
-                    "已允许：导航播报、别的播放器出声都不会把这首歌停掉，两路声音同时在。"
+                    "允许与其他应用同时出声。"
                 } else {
-                    "默认独占：别的应用一出声（导航、通话、另一个播放器）本 App 自动暂停。"
+                    "其他应用出声时自动暂停。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -227,11 +227,9 @@ fun SettingsScreen(
             Spacer(Modifier.height(2.dp))
             Text(
                 text = if (hideSystemIsland) {
-                    "已关闭：播放通知不再声明为媒体样式，系统/ROM 不会顶出媒体岛（灵动岛/超级岛）。" +
-                        "通知栏仍有一条普通播放通知，上一首/播放/下一首、蓝牙按键、锁屏卡片都照旧。"
+                    "不顶出系统媒体岛，通知栏和按键照常。"
                 } else {
-                    "跟随系统：播放时由系统在状态栏顶出媒体岛，各家叫法不同（灵动岛/超级岛/媒体卡片）。" +
-                        "想自己实现岛的话，选「关闭」。"
+                    "播放时由系统顶出媒体岛。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -262,9 +260,9 @@ fun SettingsScreen(
             ActionRow(
                 title = "定时关闭",
                 subtitle = if (sleepRemaining > 0L) {
-                    "还剩 ${formatRemaining(sleepRemaining)}，到点渐隐暂停，队列不丢"
+                    "还剩 ${formatRemaining(sleepRemaining)}"
                 } else {
-                    "未开启 · 睡前听歌用，到点自动暂停"
+                    "未开启"
                 },
                 action = if (sleepRemaining > 0L) "取消" else "设置",
                 onAction = {
@@ -303,7 +301,7 @@ fun SettingsScreen(
                 modifier = Modifier.padding(horizontal = 24.dp),
             )
             Text(
-                text = "按钮图标换色，背景文字还是黑白。",
+                text = "按钮图标换色。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
@@ -350,7 +348,7 @@ fun SettingsScreen(
                 subtitle = when {
                     clearing == "音频缓存" -> "正在清理…"
                     !snapshotReady -> "正在统计占用…"
-                    else -> "${formatBytes(cacheSnapshot.audioBytes)} · 听过的秒开、离线也能放"
+                    else -> formatBytes(cacheSnapshot.audioBytes)
                 },
                 action = "清理",
                 onAction = {
@@ -367,7 +365,7 @@ fun SettingsScreen(
                 subtitle = when {
                     clearing == "封面缓存" -> "正在清理…"
                     !snapshotReady -> "正在统计占用…"
-                    else -> "${formatBytes(cacheSnapshot.imageBytes)} · 封面存本地，不费流量"
+                    else -> formatBytes(cacheSnapshot.imageBytes)
                 },
                 action = "清理",
                 onAction = {
@@ -384,7 +382,7 @@ fun SettingsScreen(
                 subtitle = when {
                     clearing == "歌词缓存" -> "正在清理…"
                     !snapshotReady -> "正在统计占用…"
-                    else -> "${formatBytes(cacheSnapshot.lyricsBytes)} · 含时间轴，清了要重拉"
+                    else -> formatBytes(cacheSnapshot.lyricsBytes)
                 },
                 action = "清理",
                 onAction = {
@@ -401,14 +399,14 @@ fun SettingsScreen(
                 subtitle = when {
                     clearing == "已下载" -> "正在清理…"
                     downloadBytes == null -> "正在统计占用…"
-                    downloadBytes == 0L -> "还没下载，歌曲菜单里点「下载」"
-                    else -> "${formatBytes(downloadBytes ?: 0L)} · 断网能放，清了要重下"
+                    downloadBytes == 0L -> "暂无"
+                    else -> formatBytes(downloadBytes ?: 0L)
                 },
                 action = "清理",
                 onAction = {
                     pendingClear = ConfirmClear(
                         title = "清理已下载？",
-                        message = "会删掉全部 ${formatBytes(downloadBytes ?: 0L)} 的下载文件。之后要重新下载，离线时这些歌就听不了了。",
+                        message = "会删掉全部 ${formatBytes(downloadBytes ?: 0L)} 下载文件，离线就听不了了。",
                     ) {
                         clearing = "已下载"
                         container.downloadsRepository.clearAll()
@@ -422,13 +420,13 @@ fun SettingsScreen(
                 subtitle = when {
                     clearing == "一键清理" -> "正在清理…"
                     !snapshotReady -> "正在统计占用…"
-                    else -> "${formatBytes(cacheSnapshot.totalBytes)} · 音频/封面/歌词 + 榜单推荐快照"
+                    else -> formatBytes(cacheSnapshot.totalBytes)
                 },
                 action = "全清",
                 onAction = {
                     pendingClear = ConfirmClear(
                         title = "一键清理缓存？",
-                        message = "会清掉音频、封面、歌词缓存和榜单/每日推荐快照（共 ${formatBytes(cacheSnapshot.totalBytes)}）。听过的歌下次要重新加载，已下载的歌不受影响。",
+                        message = "会清掉音频、封面、歌词和榜单快照（共 ${formatBytes(cacheSnapshot.totalBytes)}），已下载的歌曲不受影响。",
                     ) {
                         clearing = "一键清理"
                         container.cacheRepository.clearAll()
@@ -439,7 +437,7 @@ fun SettingsScreen(
             )
             ActionRow(
                 title = "播放直链缓存",
-                subtitle = if (cacheCleared) "已清空" else "只存内存，退出应用即释放",
+                subtitle = if (cacheCleared) "已清空" else "退出即释放",
                 action = "清空",
                 onAction = {
                     container.onlineMusicRepository.clearStreamCache()
@@ -458,7 +456,7 @@ fun SettingsScreen(
                 InfoRow("发生在", if (failure.second > 0L) formatClock(failure.second) else "未知时间")
                 ActionRow(
                     title = "清掉这条记录",
-                    subtitle = "只藏提示，不影响已下载文件",
+                    subtitle = "不影响已下载文件",
                     action = "清除",
                     onAction = { container.downloadsRepository.clearLastFailure() },
                 )
@@ -474,7 +472,7 @@ fun SettingsScreen(
             )
             ActionRow(
                 title = "检查更新",
-                subtitle = "有新版会提示，旧版可能被强制升级",
+                subtitle = "有新版会提示",
                 action = "检查",
                 onAction = {
                     scope.launch {
@@ -499,7 +497,7 @@ fun SettingsScreen(
             )
             ActionRow(
                 title = "再走一遍新手引导",
-                subtitle = "忘了某个手势？把封面、歌词、队列的用法重新放一遍",
+                subtitle = "重新看一遍操作提示",
                 action = "查看",
                 onAction = {
                     // 走一次信号，根页面立刻弹层；标记已在仓库里清掉，下次冷启动也会再弹
@@ -509,7 +507,7 @@ fun SettingsScreen(
             )
             ActionRow(
                 title = "歌词校准",
-                subtitle = if (calibCleared) "已清除" else "播放页长按歌词，把这句对齐到此刻",
+                subtitle = if (calibCleared) "已清除" else "长按歌词可校准",
                 action = "清空",
                 onAction = {
                     container.lyricsRepository.clearCalibrations()
@@ -518,7 +516,7 @@ fun SettingsScreen(
             )
             // 不再把接口地址摆出来：普通用户用不到，逆向的人倒是一眼就能抄走
             InfoRow("版本", versionName.ifBlank { "0.6.27" })
-            InfoRow("说明", "在线曲目暂不支持收藏与加入歌单")
+            InfoRow("说明", "在线曲目暂不支持收藏")
         }
 
         if (showSleepDialog) {

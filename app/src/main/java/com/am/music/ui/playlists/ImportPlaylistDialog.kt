@@ -85,7 +85,7 @@ fun ImportPlaylistDialog(
                         }
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "大歌单要一两分钟，别退出。",
+                            text = "大歌单需要一点时间，别退出。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -108,7 +108,7 @@ fun ImportPlaylistDialog(
                             modifier = Modifier.padding(top = 4.dp),
                             placeholder = {
                                 Text(
-                                    text = "粘贴网易云 / QQ 歌单链接\n整段分享文案也行",
+                                    text = "粘贴歌单链接或分享文案",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             },
@@ -116,9 +116,9 @@ fun ImportPlaylistDialog(
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = if (state.error != null) {
-                                "链接还在框里，改好再点「重试」；要「歌单」链接，不是单曲/专辑。"
+                                "要歌单链接，不是单曲或专辑"
                             } else {
-                                "只存歌单信息，播放走在线；没版权的放不了。"
+                                "播放走在线，没版权的放不了"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

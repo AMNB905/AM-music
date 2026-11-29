@@ -575,7 +575,7 @@ fun AMMusicRoot(container: AppContainer) {
             title = { Text("需要音频权限", style = MaterialTheme.typography.titleMedium) },
             text = {
                 Text(
-                    "系统里已经拒绝过一次，这里再点不会弹窗了。去应用设置把「音乐和音频」权限允许，就能扫描本机的歌。",
+                    "去应用设置允许「音乐和音频」权限，才能扫描本机歌曲。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },

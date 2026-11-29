@@ -129,7 +129,7 @@ fun FavoritesScreen(
             }
             1 -> EmptyState(
                 title = "还没有收藏",
-                subtitle = "点歌右边的「⋯」→ 收藏，本地在线都行",
+                subtitle = "从歌曲菜单里收藏",
             )
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomBarInset())) {
                 itemsIndexed(uiState.songs, key = { i, song -> "${song.key}@$i" }) { index, song ->
@@ -160,7 +160,7 @@ fun FavoritesScreen(
             onDismissRequest = { showClearDialog = false },
             title = { Text("清空收藏") },
             text = {
-                Text("这 ${uiState.songs.size} 首会移出「我喜欢的」，歌本身和缓存都不动。")
+                Text("${uiState.songs.size} 首会移出「我喜欢的」，歌本身不动。")
             },
             confirmButton = {
                 TextButton(onClick = {

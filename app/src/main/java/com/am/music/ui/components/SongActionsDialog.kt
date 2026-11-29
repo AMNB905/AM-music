@@ -118,7 +118,7 @@ fun SongActionsDialog(
                 )
                 if (state.playlists.isEmpty()) {
                     Text(
-                        text = "暂无歌单，可在「歌单」页新建",
+                        text = "暂无歌单",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp),

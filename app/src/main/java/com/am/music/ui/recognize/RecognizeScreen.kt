@@ -190,9 +190,9 @@ fun RecognizeScreen(
                         stageText(uiState.linkStage),
                         uiState.progress,
                     ).joinToString(" · ")
-                    uiState.phase == RecognizePhase.IDLE -> "点上面的圆开始录音；也可以粘贴视频链接"
+                    uiState.phase == RecognizePhase.IDLE -> "点圆开始录音，或粘贴视频链接"
                     uiState.phase == RecognizePhase.RECORDING ->
-                        "已录 ${uiState.elapsedSeconds} 秒 · 点停止开始识别（最长 ${RecognizeViewModel.MAX_SECONDS} 秒）"
+                        "已录 ${uiState.elapsedSeconds} 秒 · 点停止开始识别"
                     uiState.phase == RecognizePhase.UPLOADING ->
                         uiState.progress ?: "正在识别录音 · 大约几秒"
                     else -> ""
@@ -232,7 +232,7 @@ fun RecognizeScreen(
         }
 
         Text(
-            text = "靠近声源、别太吵；录音用完就删",
+            text = "靠近声源，录音用完即删",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -245,7 +245,7 @@ fun RecognizeScreen(
 
 /** 链接识别的四个阶段，每个都给一句"还要等什么"的说法。 */
 private fun stageText(stage: ClipStage?): String = when (stage) {
-    ClipStage.PARSING -> "正在解析链接…（平台风控时可能要等十几秒）"
+    ClipStage.PARSING -> "正在解析链接…"
     ClipStage.DOWNLOADING -> "正在下载音轨…"
     ClipStage.DECODING -> "正在从视频里抽音频…"
     ClipStage.UPLOADING -> "正在识别…"
@@ -272,7 +272,7 @@ private fun LinkSection(
     val busy = stage != null
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
         Text(
-            text = "或粘视频链接 · 抖音/快手/B站",
+            text = "粘贴视频链接",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -351,7 +351,7 @@ private fun LinkSection(
                     Box {
                         if (range.isEmpty()) {
                             Text(
-                                text = "如 0:30-2:00，空着就整条",
+                                text = "0:30-2:00，留空为整条",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                             )
@@ -519,8 +519,8 @@ private fun HitListBlock(
         Text(
             text = when {
                 running && !progress.isNullOrBlank() -> progress
-                running -> "后面可能还有，边扫边列"
-                else -> "点一首直接播；时间是它在视频里的位置"
+                running -> "还在扫…"
+                else -> "点一首直接播"
             },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

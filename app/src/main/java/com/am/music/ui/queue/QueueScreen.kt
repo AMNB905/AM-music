@@ -262,8 +262,7 @@ fun QueueScreen(
             ) {
                 item(key = "hint") {
                     Text(
-                        text = "长按一行可以拖动排序 · 拖到边缘会自动滚屏 · 播放中 " +
-                            "${(state.currentIndex + 1).coerceAtLeast(0)}/${queue.size}",
+                        text = "播放中 ${(state.currentIndex + 1).coerceAtLeast(0)}/${queue.size}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier.padding(start = 19.dp, top = 2.dp, bottom = 6.dp),

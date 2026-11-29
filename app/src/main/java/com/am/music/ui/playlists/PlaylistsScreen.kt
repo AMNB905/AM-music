@@ -239,7 +239,7 @@ fun PlaylistsScreen(
         if (!uiState.isLoading && uiState.playlists.isEmpty()) {
             item(key = "empty-hint", span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    text = "还没歌单。点上面那格「新建」自己建一个，或「导入」粘歌单链接。",
+                    text = "还没有歌单",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 6.dp, bottom = 8.dp),
@@ -288,7 +288,7 @@ fun PlaylistsScreen(
             title = {
                 Text("删除歌单")
             },
-            text = { Text("删掉「${target.name}」？里面的歌不会删。") },
+            text = { Text("删掉「${target.name}」？歌不会删。") },
             confirmButton = {
                 TextButton(
                     onClick = {

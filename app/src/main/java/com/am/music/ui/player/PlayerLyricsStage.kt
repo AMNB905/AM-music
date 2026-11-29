@@ -188,7 +188,7 @@ internal fun PlayerLyricsStage(
                     .padding(horizontal = 14.dp, vertical = 7.dp),
             ) {
                 Text(
-                    text = "下滑 · 或轻点空白，回到封面",
+                    text = "下滑回封面",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Default,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -16,12 +16,12 @@ fun rememberOnboardingSteps(): List<OnboardingStep> = remember {
     listOf(
         OnboardingStep(
             title = "跟着点，一分钟上手",
-            body = "下面几步不是让你看，是让你点：手把手走一遍最常用的几个手势，走完就会用了。点错地方不会有反应，只跟着高亮的那块走就行。",
+            body = "跟着高亮的地方点，走一遍最常用的几个手势。",
             icon = OnboardingIcon.Sparkle,
         ),
         OnboardingStep(
             title = "第一步：切个 tab",
-            body = "底部这五个入口就是全部内容：在线（推荐 / 搜索 / 每日推荐）、榜单、本地、歌单、设置。先点第二个「榜单」，看看榜单页长什么样。",
+            body = "底部五个入口：在线、榜单、本地、歌单、设置。先点「榜单」。",
             targetLabel = OnboardingTargets.BOTTOM_TABS,
             icon = OnboardingIcon.Tabs,
             action = OnboardingAction.Tap(
@@ -32,8 +32,7 @@ fun rememberOnboardingSteps(): List<OnboardingStep> = remember {
         ),
         OnboardingStep(
             title = "第二步：点小播放器进播放页",
-            body = "歌在放的时候，底部会浮起一颗小播放器：封面、歌名、一条进度。点它的封面就进播放页。" +
-                "还没在播的歌？先回「在线」随便点一首，它会自己浮上来。",
+            body = "歌在放时底部会浮起小播放器，点封面进播放页。",
             targetLabel = OnboardingTargets.MINI_PLAYER,
             icon = OnboardingIcon.Player,
             action = OnboardingAction.Tap(
@@ -44,7 +43,7 @@ fun rememberOnboardingSteps(): List<OnboardingStep> = remember {
         ),
         OnboardingStep(
             title = "第三步：点封面看歌词",
-            body = "播放页中间那块封面就是入口：点一下切到歌词。想回封面不用找按钮——从歌词上往下滑一把，或者轻点歌词外的空白处，就回去了。",
+            body = "点封面切到歌词；下滑或轻点空白回封面。",
             targetLabel = OnboardingTargets.PLAYER_COVER,
             icon = OnboardingIcon.Lyrics,
             action = OnboardingAction.Tap(
@@ -55,12 +54,12 @@ fun rememberOnboardingSteps(): List<OnboardingStep> = remember {
         ),
         OnboardingStep(
             title = "第四步：队列里能拖动、能插队",
-            body = "播放条右侧的队列图标：整张列表都在，长按一行拖到想要的位置，拖到边缘会自动滚屏；点正在播的那首回播放页，点别的只切歌。歌曲菜单里的「下一首播放」可以把歌插到队首。",
+            body = "队列图标里可长按拖动排序、拖到边缘自动滚屏；歌曲菜单的「下一首播放」可插队。",
             icon = OnboardingIcon.Queue,
         ),
         OnboardingStep(
             title = "走完了，开始听歌",
-            body = "忘了哪个手势，随时回设置 → 关于 → 「再看一遍新手引导」，它会再带你走一次。",
+            body = "设置 → 关于 → 「再看一遍新手引导」，可以重走一次。",
             icon = OnboardingIcon.Sparkle,
         ),
     )

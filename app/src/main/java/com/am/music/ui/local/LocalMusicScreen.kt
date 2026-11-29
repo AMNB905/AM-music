@@ -319,7 +319,7 @@ fun LocalMusicScreen(
                             )
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                text = "换个歌名、歌手或专辑名试试；已下载和本机都会搜",
+                                text = "换个词试试",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -425,7 +425,7 @@ private fun PermissionPlaceholder(onRequestPermission: () -> Unit, modifier: Mod
         Text("要音频权限", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "给权限才能扫手机里的歌",
+            text = "授权后才能扫描本机歌曲",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -448,7 +448,7 @@ private fun EmptyPlaceholder(modifier: Modifier = Modifier) {
         Text("未找到本地音乐", style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "把歌放进手机，再点右上角刷新",
+            text = "把歌放进手机，点右上角刷新",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -500,7 +500,7 @@ private fun PermissionHintRow(onRequestPermission: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "扫手机里的歌，先给音频权限",
+                text = "需要音频权限",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),

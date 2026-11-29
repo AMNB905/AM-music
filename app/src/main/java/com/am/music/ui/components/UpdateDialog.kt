@@ -146,7 +146,7 @@ fun UpdateDialog(
                 ) { current ->
                 when (current) {
                     Phase.Idle -> Text(
-                        text = "直接在这下、这装，不跳浏览器；数据不丢。",
+                        text = "应用内直接下载安装。",
                         modifier = Modifier.padding(top = 12.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -185,14 +185,14 @@ fun UpdateDialog(
                     }
 
                     is Phase.Ready -> Text(
-                        text = "先去系统里允许装应用，回来点「已授权」。",
+                        text = "请先允许安装应用。",
                         modifier = Modifier.padding(top = 12.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
                     Phase.HandedOff -> Text(
-                        text = "按系统提示装完，重开就是新版。",
+                        text = "装完重开即生效。",
                         modifier = Modifier.padding(top = 12.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

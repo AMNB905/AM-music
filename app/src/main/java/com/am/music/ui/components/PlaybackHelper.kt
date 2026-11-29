@@ -91,7 +91,7 @@ fun rememberPlayAction(
                             val reason = if (song.isOnline) {
                                 "连不上服务器，检查下网络"
                             } else {
-                                "没可播地址：离线只能放缓存/本地的歌"
+                                "这首没有可播地址"
                             }
                             PlaybackNotice.brief(reason)
                             onFailed(reason)

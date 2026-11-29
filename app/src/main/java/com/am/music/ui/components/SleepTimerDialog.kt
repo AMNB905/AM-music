@@ -38,7 +38,7 @@ fun SleepTimerDialog(
         text = {
             Column {
                 Text(
-                    text = "到点渐隐暂停，进度还在，回来接着放。",
+                    text = "到点渐隐暂停。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

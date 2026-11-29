@@ -123,7 +123,7 @@ fun DownloadDialog(
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    text = "下到手机里，断网也能放；清缓存不会删掉。",
+                    text = "断网也能放，清缓存不删。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -158,8 +158,7 @@ fun DownloadDialog(
             },
             text = {
                 Text(
-                    text = "${DownloadsRepository.qualityLabel(target.quality)} · " +
-                        "${formatBytes(target.bytes)}，删了要重下。",
+                    text = "${DownloadsRepository.qualityLabel(target.quality)} · ${formatBytes(target.bytes)}",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },

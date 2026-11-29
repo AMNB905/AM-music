@@ -117,7 +117,7 @@ internal fun IslandSettingsGroup() {
         initiallyExpanded = false,
     ) {
         Text(
-            text = "顶部小胶囊，点开是播放卡，3 秒收起。",
+            text = "顶部小胶囊，点开是播放卡。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 24.dp),
@@ -220,7 +220,7 @@ internal fun IslandSettingsGroup() {
             modifier = Modifier.padding(horizontal = 24.dp),
         )
         Text(
-            text = "只染岛上的条、频谱、播放键。",
+            text = "只染岛上的元素。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
@@ -268,7 +268,7 @@ internal fun IslandSettingsGroup() {
             modifier = Modifier.padding(horizontal = 24.dp),
         )
         Text(
-            text = "黑点就是锚点，放摄像头那儿。",
+            text = "把黑点对准摄像头。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
