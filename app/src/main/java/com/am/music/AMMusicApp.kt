@@ -35,6 +35,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class AppContainer(context: Context, imageLoader: ImageLoader) {
 
@@ -117,6 +118,15 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
 
         // 下载完成顺手把封面落本地（离线打开本地页也有图）
         downloadsRepository.coverPrefetch = { url -> coverCache.ensure(url) }
+
+        // 下载文件被删（单档/全清）→ 正在播的那首当场降级联网，而不是等报错
+        downloadsRepository.onStoredFilesChanged = { key ->
+            // 这个回调来自下载仓库的 IO 线程；MediaController 的方法有线程断言，
+            // 直接在这调 getCurrentPosition / play 会抛「called from a wrong thread」。
+            withContext(Dispatchers.Main.immediate) {
+                runCatching { playbackManager.onDownloadFileRemoved(key) }
+            }
+        }
 
         // 上次运行留下的失效记录先清掉，本地页不该出现点了没反应的幽灵行
         appScope.launch { runCatching { downloadsRepository.prune() } }

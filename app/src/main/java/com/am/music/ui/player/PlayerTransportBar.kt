@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
@@ -129,6 +130,7 @@ internal fun PlayerTransportBar(
                             PlayMode.LIST_LOOP -> Icons.Default.Repeat
                             PlayMode.SINGLE_LOOP -> Icons.Default.RepeatOne
                             PlayMode.SHUFFLE -> Icons.Default.Shuffle
+                            PlayMode.SEQUENTIAL -> Icons.Default.PlaylistPlay
                         },
                         contentDescription = mode.label,
                         modifier = Modifier.size(17.dp),

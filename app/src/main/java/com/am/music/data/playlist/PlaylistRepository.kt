@@ -23,7 +23,7 @@ class PlaylistRepository(private val dao: PlaylistDao) {
         dao.observeSongs(playlistId).map { rows -> rows.mapNotNull { it.toSong(localLibrary) } }
 
     suspend fun create(name: String): Long =
-        dao.create(PlaylistEntity(name = name, createdAt = System.currentTimeMillis()))
+        dao.create(PlaylistEntity(name = uniqueName(name, excludeId = -1L), createdAt = System.currentTimeMillis()))
 
     /**
      * 建一个带曲目的歌单（导入用）。
@@ -43,19 +43,40 @@ class PlaylistRepository(private val dao: PlaylistDao) {
         )
     }
 
-    suspend fun rename(playlistId: Long, name: String) = dao.rename(playlistId, name)
+    suspend fun rename(playlistId: Long, name: String) =
+        dao.rename(playlistId, uniqueName(name, excludeId = playlistId))
+
+    /**
+     * 同名歌单在墙上只能靠封面区分，「添加到歌单」里也是两行一样的字，很容易加错。
+     * 撞名就追加「 (2)」「 (3)」，和导入路径用的是同一套后缀逻辑。
+     */
+    private suspend fun uniqueName(raw: String, excludeId: Long): String {
+        val name = raw.trim().ifEmpty { "未命名歌单" }
+        val existing = runCatching { dao.namesExcept(excludeId) }.getOrDefault(emptyList())
+        if (name !in existing) return name
+        var suffix = 2
+        while ("$name ($suffix)" in existing) suffix++
+        return "$name ($suffix)"
+    }
 
     /** 自定义封面：传 null = 恢复默认（海报墙退回第一首歌的封面）。文件生命周期由调用方管。 */
     suspend fun setCover(playlistId: Long, path: String?) = dao.updateCoverPath(playlistId, path)
 
-    suspend fun delete(playlistId: Long) = dao.delete(playlistId)
+    suspend fun delete(playlistId: Long) {
+        // 先清子表再删主表，顺序反了 FK 还没机会级联
+        dao.clearSongs(playlistId)
+        dao.delete(playlistId)
+    }
 
     suspend fun addSong(playlistId: Long, song: Song) {
+        // 已在歌单里就跳过：REPLACE 会把它删掉再插到队尾，把用户排好的顺序打乱
+        if (dao.hasSong(playlistId, song.key) > 0) return
         val position = dao.songCount(playlistId)
         dao.addSong(song.toPlaylistSongEntity(playlistId, position))
     }
 
     suspend fun addSong(playlistId: Long, songId: String) {
+        if (dao.hasSong(playlistId, songId) > 0) return
         val position = dao.songCount(playlistId)
         dao.addSong(
             PlaylistSongEntity(

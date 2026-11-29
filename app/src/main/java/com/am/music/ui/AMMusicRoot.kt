@@ -469,7 +469,10 @@ fun AMMusicRoot(container: AppContainer) {
                             }
                             navController.navigate(target.route) {
                                 launchSingleTop = true
-                                popUpTo(Screen.Online.route)
+                                // save/restore：切走的 tab 连同滚动位置、已加载数据一起存着，
+                                // 切回来原地恢复，而不是每次都回顶 + 重新请求
+                                popUpTo(Screen.Online.route) { saveState = true }
+                                restoreState = true
                             }
                         },
                         items = listOf(

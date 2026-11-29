@@ -165,3 +165,45 @@ key 数组和曲目列表是两份数据，只靠下标对齐；LazyList 的 pre
 - 签名指纹 `33a8bef9…`；`aapt2` 核对 `versionCode=122 / versionName=0.7.9`。
 - 安装包 `AMMusic-0.7.9-122.apk`（2,887,259 B）
 - SHA-256：`dc8b6dc376dcff7d34c2d9e2b81416600248d6cdc155e1638e12bbf3eed384d5`
+
+## 0.7.10（123）：把 0.7.9 声明「故意没动」的那批做完
+
+这一版不加新功能，只补上一版留口子的修复项；顺手把「顺序播放」补成第四种模式。
+
+**下载与存储**
+- 删掉正在播的那首的下载文件，不再等下一次点播才报错：`DownloadsRepository.delete/clearAll` 删完行回传 songKey，`PlaybackManager.onDownloadFileRemoved` 一看当前曲的本地文件真没了，就提示并 `recover`，同时把 `localPath / downloadedQuality` 清空，改走联网。
+- chunked 下载（服务端不给 Content-Length）不再可能落一个「字节读完了但音频是半截」的文件：长度未知时用 `MediaMetadataRetriever` 读时长、并要求 ≥50KB，读不出就判失败、删 `.part`、提示重试。
+- 取消与双击的竞态：读循环结束再确认 `selfJob` 还活着，不活就删 `.part` 直接返回；`download()` 改成 LAZY 启动、先把 job 放进 `jobs[id]` 再 `start()`，同一首连点两次不会两个协程写同一个 `.part`。
+- 「已下载」占用体积改为按真实文件 `length` 累加，不再拿数据库里记的字节数（删了文件、换了音质都会虚高）。
+
+**队列**
+- 删当前那一首：先按旧坐标摘窗口项 → 重排虚拟队列 → 按 key 重建窗口 → 再判断当前曲还在不在，在就 seek、不在就 `jumpTo`，不再出现「删完停在同一首的上一首」。
+- 删歌给了 4 秒撤销：底部浮一条「已移出「标题」· 撤销」，撤销按原位置 `insertIntoQueue` 插回；和「回到正在播」浮条互斥，不会叠两层。
+- 兜底恢复（`restoreLastSession` 异步签链）加 `jumpToken` 快照，签链回来时用户已经自己点了歌就不覆盖；签不出来提示「上次这首歌没恢复出来，点一首重新开始」。
+
+**播放**
+- 新增第四种播放模式「顺序播放」（列表循环 → 单曲 → 随机 → 顺序）：最后一首放完不回头；顺序模式下按播放键是重播当前这首；从随机切回顺序会和列表循环一样恢复原顺序，不保留洗牌结果。
+- 系统/耳机「下一首 / 上一首」接进 `MediaSession.Callback.onPlayerCommandRequest`，走我们自己的队列推进（随机、单曲、顺序的语义都一致），不再由播放器自己按窗口顺序跳。
+- 播放页 ⋯ 的「倍速」从「点一下换下一档」改成五档对话框（0.75 / 1 / 1.25 / 1.5 / 2，当前档打勾）。
+- 「定时关闭」菜单项直接显示剩余 `m:ss`，不用点进去猜还有多久。
+
+**歌单与入口**
+- 导入歌单失败不再把输入框替掉：错误文案 + 原链接保留 + 按钮变「重试」，取消始终可用。
+- 新建/重名歌单自动去重：撞名追加「 (2)」「 (3)」，不再出现两个同名歌单。
+- 删歌单先清子表再删主表，不依赖外键级联是否开着。
+- 同一首重复加进歌单直接返回，不再 REPLACE 把它顶到队尾。
+- 底栏切页用 `saveState/restoreState`，来回切不丢滚动位置与搜索态。
+- 在线页、本地页列表加 `imePadding()`，键盘弹起不再盖住正在输的框和下面几行。
+
+**发版前的交叉审查又补了 5 处**
+- 「删在播下载」的删除回调是从下载仓库的 IO 线程发出来的，直接碰 `MediaController` 会撞上 media3 的线程断言（`called from a wrong thread`）。现在回调统一 `withContext(Dispatchers.Main.immediate)` 再进播放内核，并包了一层 `runCatching`。
+- 撤销条原记的是旧下标，4 秒内队列重排会插错位置：改记「原来前面那首」，撤销时按它现在的位置插回。
+- 队列列表最后一行被底部浮条（回到正在播 / 撤销）压住：加 96dp 底部留白。
+- 下载 job 表：旧任务收尾会把「取消后立刻重下」的新 job 从表里删掉（`jobs.remove(id)` → `remove(id, job)` 按身份删）；取消后旧协程也不再删属于新协程的 `.part`。
+- 系统/耳机媒体键一次跳两首：media3 在 `onPlayerCommandRequest` 返回 0 时还会替 App 再执行一遍默认切歌。改成只接外部控制器（蓝牙/系统媒体面板），做完自己的 `next()/previous()` 后返回非 0 拦住默认执行；App 内控制器走默认路径。
+
+**验证**
+- `:app:compileReleaseKotlin` 通过；`testDebugUnitTest` 20 个单测 / 0 失败；`:app:assembleRelease` 成功。
+- 签名指纹 `33a8bef9…`；`aapt2` 核对 `versionCode=123 / versionName=0.7.10`。
+- 安装包 `AMMusic-0.7.10-123.apk`（2,887,259 B）
+- SHA-256：`9b6c9216ae1fff8ca69574bad9bce408a98627ce393d7fe2d38b77e7b618d8ef`

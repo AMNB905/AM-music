@@ -1,6 +1,7 @@
 package com.am.music.data.download
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.StatFs
 import com.am.music.data.db.DownloadEntity
@@ -172,7 +173,10 @@ class DownloadsRepository(
             return
         }
 
-        scope.launch {
+        // 先占坑再启动：两次快速点击若都在「jobs 还是空」时通过检查，
+        // 会并写同一个 .part，残片互相覆盖。LAZY 让协程在登记之后才跑。
+        lateinit var job: Job
+        job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             val existing = runCatching { dao.find(song.key, quality) }.getOrNull()
             if (existing != null && File(pathOf(existing.fileName)).exists()) {
                 PlaybackNotice.brief("「${song.title}」这一档已经在本地了")
@@ -180,11 +184,12 @@ class DownloadsRepository(
                 return@launch
             }
             setTask(DownloadTask(song.key, quality))
-            val job = coroutineContext[Job]
-            if (job != null) jobs[id] = job
             gate.withPermit { runDownload(song, quality, provider ?: { _, _ -> null }) }
-            jobs.remove(id)
         }
+        jobs[id] = job
+        job.start()
+        // 只摘自己：取消后立刻重下时，map 里已是新 job，不能被旧 job 的收尾删掉
+        job.invokeOnCompletion { jobs.remove(id, job) }
     }
 
     fun cancel(songKey: String, quality: String) {
@@ -276,10 +281,29 @@ class DownloadsRepository(
                 }
             }
 
+            // 用户点过取消：别再收尾落盘（否则「取消了」还会弹一条「已下载」）
+            if (selfJob?.isActive != true) {
+                // 取消后用户马上又点了下载：这时 .part 归新协程，旧协程不能再删
+                if (jobs["${song.key}@$quality"]?.let { it !== selfJob } != true) {
+                    runCatching { part.delete() }
+                }
+                return
+            }
+
             val length = part.length()
             if (total > 0 && length != total) {
                 fail(song, quality, "没下完（$length/$total），临时文件留着，可续传")
                 return
+            }
+            // 服务器没给 Content-Length（chunked）：长度校验整体失效，
+            // 提前断流也会走到这里。用媒体元数据兜底，读不出时长就当失败。
+            if (total <= 0L) {
+                val usable = usableAudio(part)
+                if (!usable) {
+                    fail(song, quality, "文件不完整（服务器没给长度，疑似提前断流），请重试")
+                    runCatching { part.delete() }
+                    return
+                }
             }
 
             val ext = extensionOf(conn.contentType, url)
@@ -421,6 +445,13 @@ class DownloadsRepository(
         PlaybackNotice.brief(message)
     }
 
+    /**
+     * 下载文件被删（单档删除或「清理已下载」）时通知播放链路：
+     * 正在播的恰好是这个文件，就得当场降级联网，而不是等 ExoPlayer 报错。
+     * 参数是 songKey；null 表示「全清了」，由播放器自己看当前文件还在不在。
+     */
+    var onStoredFilesChanged: (suspend (String?) -> Unit)? = null
+
     /** 最近一次下载失败（设置页直接展示，用户能照着说清楚卡在哪一步）。 */
     fun lastFailure(): Pair<String, Long>? {
         val text = ledger.getString(KEY_LAST_FAIL, null) ?: return null
@@ -446,12 +477,29 @@ class DownloadsRepository(
         return resolved?.streamUrl?.takeIf { it.startsWith("http") }
     }
 
+    /** 能否被系统解码器读出时长：chunked 下载没法比长度，用它判断「是不是整首」。 */
+    private fun usableAudio(file: File): Boolean {
+        if (!file.exists() || file.length() < 50L * 1024L) return false
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            duration > 0L
+        } catch (e: Exception) {
+            false
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     suspend fun delete(songKey: String, quality: String) = withContext(Dispatchers.IO) {
         val row = runCatching { dao.find(songKey, quality) }.getOrNull()
         if (row != null) runCatching { File(pathOf(row.fileName)).delete() }
         runCatching { File(dir(), "${slug(songKey, quality)}.part").delete() }
         runCatching { dao.deleteOne(songKey, quality) }
         _tasks.value = _tasks.value - "$songKey@$quality"
+        if (row != null) onStoredFilesChanged?.invoke(songKey)
         Unit
     }
 
@@ -470,13 +518,19 @@ class DownloadsRepository(
     }
 
     suspend fun totalBytes(): Long = withContext(Dispatchers.IO) {
-        runCatching { dao.all().sumOf { it.bytes } }.getOrDefault(0L)
+        // 按真实文件长度算：文件被系统清理/手动删掉后，DB 里的 bytes 会虚高
+        runCatching {
+            dao.all().sumOf { row ->
+                File(pathOf(row.fileName)).takeIf { it.exists() }?.length() ?: 0L
+            }
+        }.getOrDefault(0L)
     }
 
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         runCatching { dao.clear() }
         runCatching { dir().listFiles()?.forEach { it.delete() } }
         _tasks.value = emptyMap()
+        onStoredFilesChanged?.invoke(null)
         Unit
     }
 

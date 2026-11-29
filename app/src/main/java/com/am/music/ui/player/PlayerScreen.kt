@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.DropdownMenu
@@ -39,6 +42,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -59,8 +64,10 @@ import com.am.music.AppContainer
 import com.am.music.playback.PlaybackNotice
 import com.am.music.ui.components.MotionIconButton
 import com.am.music.ui.components.SleepTimerDialog
+import com.am.music.ui.components.AmAlertDialog
 import com.am.music.ui.onboarding.OnboardingSignals
 import com.am.music.ui.theme.Motion
+import com.am.music.ui.theme.pressFeedback
 import kotlinx.coroutines.launch
 
 /**
@@ -82,6 +89,8 @@ fun PlayerScreen(
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
+    // 定时剩余显示在 ⋯ 菜单里：设完不用再退回设置页确认它还在跑
+    val sleepRemaining by container.sleepTimer.remainingSeconds.collectAsStateWithLifecycle()
     val song = state.currentSong
 
     var showLyrics by rememberSaveable { mutableStateOf(false) }
@@ -90,6 +99,8 @@ fun PlayerScreen(
     var showMenu by remember { mutableStateOf(false) }
     // 定时关闭：睡前在播放页就能设，不用退出去翻设置
     var showSleepDialog by remember { mutableStateOf(false) }
+    // 倍速改成「选一档」：只循环点的话，想要 0.75 得转一圈，还不知道下一档是什么
+    var showSpeedDialog by remember { mutableStateOf(false) }
     // 清屏模式下系统返回键先退出清屏，不要直接把人踢出播放页
     BackHandler(enabled = clearScreen) { clearScreen = false }
 
@@ -125,6 +136,50 @@ fun PlayerScreen(
         if (uri != null) viewModel.importLyrics(uri)
     }
 
+    if (showSpeedDialog) {
+        AmAlertDialog(
+            onDismissRequest = { showSpeedDialog = false },
+            title = { Text("播放速度", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column {
+                    listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { value ->
+                        val selected = kotlin.math.abs(state.speed - value) < 0.01f
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(2.dp))
+                                .pressFeedback(scale = 0.98f, haptic = true)
+                                .clickable {
+                                    container.playbackManager.setSpeed(value)
+                                    showSpeedDialog = false
+                                }
+                                .padding(horizontal = 4.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = formatSpeed(value),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSpeedDialog = false }) { Text("关闭") }
+            },
+        )
+    }
+
     if (showSleepDialog) {
         SleepTimerDialog(
             onPick = { minutes ->
@@ -156,7 +211,8 @@ fun PlayerScreen(
                 onToggleFavorite = viewModel::toggleFavorite,
                 onEnterClearScreen = { clearScreen = true },
                 speed = state.speed,
-                onCycleSpeed = viewModel::cycleSpeed,
+                sleepRemainingSeconds = sleepRemaining,
+                onOpenSpeedPicker = { showSpeedDialog = true },
                 onOpenSleepTimer = { showSleepDialog = true },
                 menuExpanded = showMenu,
                 onMenuExpandedChange = { showMenu = it },
@@ -288,7 +344,8 @@ private fun PlayerTopBar(
     onToggleFavorite: () -> Unit,
     onEnterClearScreen: () -> Unit,
     speed: Float,
-    onCycleSpeed: () -> Unit,
+    sleepRemainingSeconds: Long,
+    onOpenSpeedPicker: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     menuExpanded: Boolean,
     onMenuExpandedChange: (Boolean) -> Unit,
@@ -360,10 +417,21 @@ private fun PlayerTopBar(
                         leadingIcon = {
                             Icon(Icons.Default.Speed, contentDescription = null)
                         },
-                        onClick = { onCycleSpeed() },
+                        onClick = {
+                            onMenuExpandedChange(false)
+                            onOpenSpeedPicker()
+                        },
                     )
                     DropdownMenuItem(
-                        text = { Text("定时关闭") },
+                        text = {
+                            Text(
+                                if (sleepRemainingSeconds > 0L) {
+                                    "定时关闭 · 还剩 ${formatCountdown(sleepRemainingSeconds)}"
+                                } else {
+                                    "定时关闭"
+                                }
+                            )
+                        },
                         leadingIcon = {
                             Icon(Icons.Default.Bedtime, contentDescription = null)
                         },
@@ -376,6 +444,13 @@ private fun PlayerTopBar(
             }
         }
     }
+}
+
+/** 「还剩 12:30」：分钟不补零，秒补两位。 */
+private fun formatCountdown(seconds: Long): String {
+    val m = seconds / 60
+    val s = seconds % 60
+    return "%d:%02d".format(m, s)
 }
 
 /** 倍速显示成 1× / 1.25× 这种短写法，菜单一行放得下。 */

@@ -38,12 +38,23 @@ interface PlaylistDao {
     @Query("UPDATE playlists SET name = :name WHERE id = :playlistId")
     suspend fun rename(playlistId: Long, name: String)
 
+    /** 新建/重命名查重用：排除自己，避免「改成原名」被判成撞名。 */
+    @Query("SELECT name FROM playlists WHERE id != :excludeId")
+    suspend fun namesExcept(excludeId: Long): List<String>
+
     /** 传 null 就是「恢复默认」——海报墙会退回第一首歌的封面。 */
     @Query("UPDATE playlists SET coverPath = :path WHERE id = :playlistId")
     suspend fun updateCoverPath(playlistId: Long, path: String?)
 
     @Query("DELETE FROM playlists WHERE id = :playlistId")
     suspend fun delete(playlistId: Long)
+
+    /** 删歌单时显式清子表：不把「不留孤儿行」完全押在 FK CASCADE 上。 */
+    @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId")
+    suspend fun clearSongs(playlistId: Long)
+
+    @Query("SELECT COUNT(*) FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
+    suspend fun hasSong(playlistId: Long, songId: String): Int
 
     @Query("SELECT songId FROM playlist_songs WHERE playlistId = :playlistId ORDER BY position")
     fun observeSongIds(playlistId: Long): Flow<List<String>>

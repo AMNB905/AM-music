@@ -94,35 +94,35 @@ fun ImportPlaylistDialog(
                     finished -> Text(state.done.orEmpty(), style = MaterialTheme.typography.bodyMedium)
 
                     else -> {
+                        // 失败时输入框不能消失：链接还在框里，用户改一个字或直接再点重试都行，
+                        // 而不是关掉弹窗重新去复制粘贴一遍。
                         if (state.error != null) {
                             Text(state.error, style = MaterialTheme.typography.bodySmall)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = "要「歌单」链接，不是单曲/专辑/电台。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            OutlinedTextField(
-                                value = link,
-                                onValueChange = { link = it },
-                                minLines = 3,
-                                maxLines = 6,
-                                modifier = Modifier.padding(top = 4.dp),
-                                placeholder = {
-                                    Text(
-                                        text = "粘贴网易云 / QQ 歌单链接\n整段分享文案也行",
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                },
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = "只存歌单信息，播放走在线；没版权的放不了。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Spacer(Modifier.height(8.dp))
                         }
+                        OutlinedTextField(
+                            value = link,
+                            onValueChange = { link = it },
+                            minLines = 3,
+                            maxLines = 6,
+                            modifier = Modifier.padding(top = 4.dp),
+                            placeholder = {
+                                Text(
+                                    text = "粘贴网易云 / QQ 歌单链接\n整段分享文案也行",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            },
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = if (state.error != null) {
+                                "链接还在框里，改好再点「重试」；要「歌单」链接，不是单曲/专辑。"
+                            } else {
+                                "只存歌单信息，播放走在线；没版权的放不了。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
 
                         // 教程入口做成实心按钮：它以前是一行小灰字，用户根本看不见
                         Spacer(Modifier.height(14.dp))
@@ -153,11 +153,11 @@ fun ImportPlaylistDialog(
                 else -> TextButton(
                     onClick = { onImport(link) },
                     enabled = link.isNotBlank(),
-                ) { Text("导入") }
+                ) { Text(if (state.error != null) "重试" else "导入") }
             }
         },
         dismissButton = {
-            if (!busy && !finished && state.error == null) {
+            if (!busy && !finished) {
                 TextButton(onClick = onDismiss) { Text("取消") }
             }
         },

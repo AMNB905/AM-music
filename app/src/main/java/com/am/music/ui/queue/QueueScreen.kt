@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,6 +62,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -198,6 +200,15 @@ fun QueueScreen(
     }
     val revealScope = rememberCoroutineScope()
 
+    // 删错了能撤回：4 秒内点「撤销」按原位塞回去
+    var undoItem by remember { mutableStateOf<RemovedSong?>(null) }
+    LaunchedEffect(undoItem) {
+        if (undoItem != null) {
+            delay(4_000L)
+            undoItem = null
+        }
+    }
+
     Column(modifier.fillMaxSize().statusBarsPadding()) {
         Row(
             modifier = Modifier
@@ -243,7 +254,12 @@ fun QueueScreen(
             }
         } else {
             Box(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                state = listState,
+                // 底部浮条（回到正在播 / 撤销）是盖在列表上的，留出它身位，最后一行才点得到
+                contentPadding = PaddingValues(bottom = 96.dp),
+            ) {
                 item(key = "hint") {
                     Text(
                         text = "长按一行可以拖动排序 · 拖到边缘会自动滚屏 · 播放中 " +
@@ -273,7 +289,15 @@ fun QueueScreen(
                         onPlay = {
                             if (isCurrent) openPlayerHandler() else playHandler(index)
                         },
-                        onRemove = { viewModel.removeAt(index) },
+                        onRemove = {
+                            undoItem = RemovedSong(
+                                song = song,
+                                index = index,
+                                // 记下「原来前面那首」，撤销时按它现在的位置插回，4 秒里队列重排过也不会插错
+                                prevKey = queueState.value.getOrNull(index - 1)?.key,
+                            )
+                            viewModel.removeAt(index)
+                        },
                         onDragStart = {
                             draggingKey = song.key
                             dragIndex = queueState.value.indexOfFirst { it.key == song.key }
@@ -316,7 +340,7 @@ fun QueueScreen(
             }
                 // 滚出屏幕时给一条「回到正在播」：落点始终是当前那首，不用自己找
                 // 它从底部「顶」出来、退回底部消失；不是凭空出现一块挡住列表
-                val pillShown = currentOutOfView && state.currentIndex >= 0
+                val pillShown = currentOutOfView && state.currentIndex >= 0 && undoItem == null
                 val pillAlpha by animateFloatAsState(
                     targetValue = if (pillShown) 1f else 0f,
                     animationSpec = tween(190, easing = Motion.EmphasizedDecel),
@@ -350,6 +374,62 @@ fun QueueScreen(
                             }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                     )
+
+                // 撤销条：和「回到正在播」同一块位置，不叠着出现
+                val removed = undoItem
+                val undoAlpha by animateFloatAsState(
+                    targetValue = if (removed != null) 1f else 0f,
+                    animationSpec = tween(170),
+                    label = "queueUndoAlpha",
+                )
+                val undoLift by animateFloatAsState(
+                    targetValue = if (removed != null) 0f else 18f,
+                    animationSpec = tween(Motion.SWAP, easing = Motion.EmphasizedDecel),
+                    label = "queueUndoLift",
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer {
+                            alpha = undoAlpha
+                            translationY = undoLift.dp.toPx()
+                        },
+                ) {
+                    if (removed != null) {
+                        Row(
+                            modifier = Modifier
+                                .padding(bottom = 22.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f))
+                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "已移出「${removed.song.title}」",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.surface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(end = 8.dp),
+                            )
+                            Text(
+                                text = "撤销",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .pressFeedback(scale = 0.95f, haptic = true)
+                                    .clickable {
+                                        val now = queueState.value
+                                        val prevAt = removed.prevKey
+                                            ?.let { key -> now.indexOfFirst { it.key == key }.takeIf { it >= 0 } }
+                                        viewModel.insert(prevAt?.plus(1) ?: 0, removed.song)
+                                        undoItem = null
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
         }
@@ -525,3 +605,11 @@ private fun QueueSongRow(
         }
     }
 }
+
+
+/** 撤销删除需要记住「哪首、原来在第几」；对象身份变了 LaunchedEffect 会重新计时。 */
+private class RemovedSong(
+    val song: Song,
+    val index: Int,
+    val prevKey: String?,
+)

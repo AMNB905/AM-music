@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import java.io.File
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -413,6 +414,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     fun next() {
         if (virtual.isEmpty()) return
         cancelAutoRetry()
+        // 顺序播放：最后一首之后不再绕回队首
+        if (mode == PlayMode.SEQUENTIAL && vIndex >= virtual.lastIndex) return
         jumpTo((vIndex + 1) % virtual.size)
     }
 
@@ -513,7 +516,15 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
     fun togglePlayPause() {
         val connected = controller ?: return
-        if (connected.isPlaying) pauseWithFade(connected) else playWithFadeIn(connected)
+        when {
+            connected.isPlaying -> pauseWithFade(connected)
+            // 顺序播放停在结尾时按播放 = 重放这一首，而不是「按了没反应」
+            connected.playbackState == Player.STATE_ENDED -> {
+                connected.seekTo(0L)
+                playWithFadeIn(connected)
+            }
+            else -> playWithFadeIn(connected)
+        }
     }
 
     /**
@@ -569,13 +580,21 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         val connected = controller ?: return
         val wasCurrent = index == vIndex
         virtual = virtual.toMutableList().apply { removeAt(index) }
+        // 窗口里对应的那一项先按「旧坐标」摘掉，再统一重算坐标；
+        // 顺序反了的话 controllerIndexOf(vIndex) 会拿到 -1，删当前曲必然走重建窗口（断一下音）。
         val cIndex = win.indexOfFirst { it.vIndex == index }
         if (cIndex >= 0) {
             win.removeAt(cIndex)
             runCatching { connected.removeMediaItem(cIndex) }
         }
+        if (wasCurrent) vIndex = index.coerceAtMost(virtual.lastIndex)
+        else if (index < vIndex) vIndex--
+        reindexWindowByKey()
+        if (virtual.isEmpty()) {
+            clearQueue()
+            return
+        }
         if (wasCurrent) {
-            vIndex = index.coerceAtMost(virtual.lastIndex)
             val nextSong = virtual.getOrNull(vIndex)
             if (nextSong != null) {
                 val inWin = controllerIndexOf(vIndex)
@@ -585,18 +604,18 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
                 } else {
                     jumpTo(vIndex)
                 }
-            } else {
-                clearQueue()
-                return
             }
-        } else if (index < vIndex) {
-            vIndex--
         }
+        syncState()
+        kickFill()
+    }
+
+    /** 撤销删除：按原位置塞回队列，不打断正在播的那首（窗口在下一次补料时自然对齐）。 */
+    fun insertIntoQueue(song: Song, index: Int) {
+        if (index !in 0..virtual.size) return
+        virtual = virtual.toMutableList().apply { add(index, song) }
+        if (index <= vIndex) vIndex++
         reindexWindowByKey()
-        if (virtual.isEmpty()) {
-            clearQueue()
-            return
-        }
         syncState()
         kickFill()
     }
@@ -718,7 +737,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         val next = when (mode) {
             PlayMode.LIST_LOOP -> PlayMode.SINGLE_LOOP
             PlayMode.SINGLE_LOOP -> PlayMode.SHUFFLE
-            PlayMode.SHUFFLE -> PlayMode.LIST_LOOP
+            PlayMode.SHUFFLE -> PlayMode.SEQUENTIAL
+            PlayMode.SEQUENTIAL -> PlayMode.LIST_LOOP
         }
         setPlayMode(next)
     }
@@ -745,7 +765,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
                 virtual = base.take(curIndex + 1) + base.drop(curIndex + 1).shuffled()
                 vIndex = curIndex
             }
-            PlayMode.LIST_LOOP -> {
+            PlayMode.LIST_LOOP, PlayMode.SEQUENTIAL -> {
                 val base = unshuffled ?: return
                 val currentKey = virtual.getOrNull(vIndex)?.key
                 virtual = base
@@ -778,8 +798,25 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
                 controller?.seekTo(0L)
                 controller?.play()
             }
+            // 顺序播放：播完最后一首就停在这里（按钮仍是播放态，用户自己按上一首）
+            PlayMode.SEQUENTIAL -> {
+                if (vIndex >= virtual.lastIndex) syncState() else next()
+            }
             else -> next()
         }
+    }
+
+    /**
+     * 下载文件被删（单档或全清）：正在播的就是这个文件时，当场改联网播，
+     * 不要等 ExoPlayer 报「文件不存在」，再让用户猜是不是网络问题。
+     */
+    fun onDownloadFileRemoved(songKey: String?) {
+        val song = _state.value.currentSong ?: return
+        if (songKey != null && song.key != songKey) return
+        val path = song.localPath ?: return
+        if (File(path).exists()) return
+        toast("下载文件已删除，改联网播放…")
+        recover(prefix = "下载已删除")
     }
 
     // ------------------------------------------------------------------ 自愈 / 提示
@@ -840,7 +877,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
                 return@launch
             }
             autoRetryCount = 0
-            val fresh = song.copy(uri = Uri.parse(url), streamUrl = url, cachedQuality = null)
+            val fresh = song.copy(uri = Uri.parse(url), streamUrl = url, cachedQuality = null, localPath = null, downloadedQuality = null)
             val cIndex = controllerIndexOf(vIndex)
             if (cIndex >= 0) {
                 win[cIndex] = WinItem(vIndex, fresh)
@@ -926,13 +963,18 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             }
             syncState()
         } else {
+            // 恢复要签直链，期间用户可能已经自己点了一首：那这次恢复就作废，别把旧锚点塞回去
+            val token = jumpToken
             scope.launch {
                 val resolved = resolveOne(anchor)
+                if (token != jumpToken) return@launch
                 if (resolved != null) {
                     if (vIndex in virtual.indices) {
                         virtual = virtual.toMutableList().apply { set(vIndex, resolved) }
                     }
                     rebuildWindow(vIndex, resolved, play = false, positionMs = snapshot.positionMs)
+                } else {
+                    PlaybackNotice.brief("上次这首歌没恢复出来，点一首重新开始")
                 }
             }
         }

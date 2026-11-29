@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -89,7 +90,8 @@ fun OnlineMusicScreen(
     // 顶栏（标题 / 搜索 / 音源切换）整体作为列表第一项：下滑时内容从状态栏下面穿过
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            // 键盘弹起时不把底部结果/歌单压在键盘下面
+            modifier = Modifier.fillMaxSize().imePadding(),
             contentPadding = PaddingValues(top = statusBarTopPadding(), bottom = 24.dp + bottomBarInset()),
         ) {
             item(key = "topbar") {
