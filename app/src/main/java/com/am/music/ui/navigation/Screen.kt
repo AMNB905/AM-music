@@ -11,6 +11,7 @@ sealed class Screen(val route: String) {
     data object Recognize : Screen("recognize")
     data object Favorites : Screen("favorites")
     data object Recent : Screen("recent")
+    data object LyricsCache : Screen("lyrics-cache")
     data object PlaylistDetail : Screen("playlist/{playlistId}") {
         fun routeFor(playlistId: Long) = "playlist/$playlistId"
     }

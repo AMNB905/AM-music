@@ -30,6 +30,7 @@ import com.am.music.ui.queue.QueueScreen
 import com.am.music.ui.ranking.RankingScreen
 import com.am.music.ui.recognize.RecognizeScreen
 import com.am.music.ui.recent.RecentScreen
+import com.am.music.ui.settings.LyricsCacheScreen
 import com.am.music.ui.settings.SettingsScreen
 import com.am.music.ui.theme.Motion
 import com.am.music.util.CrashBreadcrumb
@@ -115,7 +116,16 @@ fun AppNavGraph(
             )
         }
         composable(Screen.Settings.route) {
-            SettingsScreen(container = container)
+            SettingsScreen(
+                container = container,
+                onOpenLyricsCache = { navController.navigate(Screen.LyricsCache.route) },
+            )
+        }
+        composable(Screen.LyricsCache.route) {
+            LyricsCacheScreen(
+                container = container,
+                onBack = { navController.popBackStack() },
+            )
         }
         composable(Screen.Favorites.route) {
             FavoritesScreen(

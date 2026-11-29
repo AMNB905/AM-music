@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -451,7 +452,16 @@ private fun RecordButton(
                     )
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // 圆心只有「一行字」，高度写死：开始 / 停止 / 识别中互切换字时不再量出不同尺寸，
+            // 圆心也不会跟着重排。之前计时是 Column 的第二行，一进录音整块就长高半行，
+            // 字被顶上去——快速开始又停止就能看见来回弹一下。
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .width(160.dp)
+                    .height(48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 // 开始 / 停止 / 识别中：淡换，不在一帧里换字
                 AnimatedContent(
                     targetState = phase,
@@ -471,22 +481,29 @@ private fun RecordButton(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                if (phase == RecognizePhase.RECORDING) {
-                    Spacer(Modifier.height(4.dp))
-                    AnimatedContent(
-                        targetState = elapsedSeconds,
-                        transitionSpec = {
-                            (fadeIn(tween(140, delayMillis = 30)) + scaleIn(tween(200), initialScale = 0.8f)) togetherWith
-                                fadeOut(tween(120))
-                        },
-                        label = "recordSeconds",
-                    ) { sec ->
-                        Text(
-                            text = "${sec}s",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            }
+            // 计时单独挂在圆内下沿的固定锚点上：出现 / 消失都不参与上面的排版，
+            // 所以「开始」两个字的位置在录音前后完全一致。
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .offset(y = 32.dp)
+                    .height(16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AnimatedContent(
+                    targetState = if (phase == RecognizePhase.RECORDING) elapsedSeconds else null,
+                    transitionSpec = {
+                        (fadeIn(tween(140, delayMillis = 30)) + scaleIn(tween(200), initialScale = 0.8f)) togetherWith
+                            fadeOut(tween(120))
+                    },
+                    label = "recordSeconds",
+                ) { sec ->
+                    Text(
+                        text = sec?.let { "${it}s" } ?: "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

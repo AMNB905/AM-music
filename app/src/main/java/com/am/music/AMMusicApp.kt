@@ -172,7 +172,7 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
         val raw = runCatching { onlineMusicRepository.lyrics(song) }.getOrNull() ?: return
         val lines = runCatching { LrcParser.parse(raw) }.getOrNull() ?: return
         if (lines.isEmpty()) return
-        lyricsRepository.writeCache(song.key, lines)
+        lyricsRepository.writeCache(song.key, lines, song.title, song.artist)
     }
 }
 

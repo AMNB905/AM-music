@@ -39,7 +39,7 @@ internal fun ClearScreenPlayer(
     positionMs: Long,
     isPlaying: Boolean,
     onSeek: (Long) -> Unit,
-    onAlignLine: (Long) -> Unit,
+    onAlignLine: (Int) -> Unit,
     onExit: () -> Unit,
 ) {
     var hintVisible by remember { mutableStateOf(true) }

@@ -30,17 +30,49 @@ sealed interface LyricsUiState {
     data class Ready(val lines: List<LyricLine>) : LyricsUiState
 }
 
+/**
+ * 逐句对齐的进行态。
+ *
+ * 做法：听到这句开口就点一下屏幕，连点几行，取中位数当整体偏移。
+ * 比原来「长按某一句 → 立刻把整份歌词挪过去」稳得多——手指按下去的快慢会被多句平均掉，
+ * 单句按歪一两百毫秒也带不来系统性偏差。
+ */
+data class LyricAlignUi(
+    val active: Boolean = false,
+    /** 下一句要打点的行下标（与 baseLines 同序）。 */
+    val targetIndex: Int = 0,
+    /** 已经打了几句。 */
+    val picked: Int = 0,
+    /** 当前生效的整体偏移，面板上直接显示，方便微调时对着看。 */
+    val offsetMs: Long = 0L,
+)
+
 class PlayerViewModel(private val container: AppContainer) : ViewModel() {
 
     private companion object {
         /** 是否允许从另一个音源「搬」逐字时间过来。默认关闭：逐字只认当前歌词源自带的数据。 */
         const val CROSS_SOURCE_WORDS = false
+
+        /** 打点前先退回这么多：让用户有一小段前奏，听清「开口」那一刻再点。 */
+        const val ALIGN_PREROLL_MS = 1_400L
+
+        /** 听到开口到手指按下去，平均要这么久；不做补偿，结果会系统性地晚。 */
+        const val ALIGN_TAP_LATENCY_MS = 180L
+
+        /** 手调步进：一下 0.1 秒，够细又不至于点十几次。 */
+        const val ALIGN_NUDGE_MS = 100L
+
+        /** 跳转后这段时间内的点击不算数：seek 还没落地，读到的位置是旧的。 */
+        const val ALIGN_TAP_COOLDOWN_MS = 260L
     }
 
     val playbackState: StateFlow<PlaybackState> = container.playbackManager.state
 
     private val _lyricsState = MutableStateFlow<LyricsUiState>(LyricsUiState.NotFound)
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
+
+    private val _lyricAlign = MutableStateFlow(LyricAlignUi())
+    val lyricAlign: StateFlow<LyricAlignUi> = _lyricAlign.asStateFlow()
 
     val isFavorite: StateFlow<Boolean> = combine(
         container.playbackManager.state,
@@ -76,7 +108,7 @@ class PlayerViewModel(private val container: AppContainer) : ViewModel() {
                     container.lyricAligner.align(song, baseLines, duration, trustedDuration = true)
                 }.getOrNull()
                 if (aligned != null) {
-                    container.lyricsRepository.writeCache(song.key, aligned)
+                    container.lyricsRepository.writeCache(song.key, aligned, song.title, song.artist)
                     container.lyricsRepository.markAligned(song.key)
                 }
                 if (aligned != null && aligned != baseLines &&
@@ -146,6 +178,10 @@ class PlayerViewModel(private val container: AppContainer) : ViewModel() {
     private suspend fun loadLyrics(song: Song) {
         _lyricsState.value = LyricsUiState.Loading
         baseLines = emptyList()
+        // 换歌 / 重新取词：进行中的对齐作废，否则旧的打点会累加到新的时间轴上
+        if (_lyricAlign.value.active) _lyricAlign.value = LyricAlignUi()
+        alignDeviations.clear()
+        alignManual = 0L
         // 用户手动校准优先；其次用离线校准表里的逐曲偏移
         offsetMs = container.lyricsRepository.calibration(song.key)
             .takeIf { it != 0L }
@@ -172,7 +208,10 @@ class PlayerViewModel(private val container: AppContainer) : ViewModel() {
         publishLines()
         if (cached == null || lines !== cached) {
             // 在线刚拿到：先落盘，后续进页面零网络
-            container.lyricsRepository.writeCache(song.key, lines)
+            container.lyricsRepository.writeCache(song.key, lines, song.title, song.artist)
+        } else {
+            // 命中的是老缓存（0.7.12 之前只有哈希文件名）：补上歌名，清理页才认得出是谁
+            container.lyricsRepository.tagCache(song.key, song.title, song.artist)
         }
         // 整句歌词已经显示出来了，再在后台试着把逐字时间补上（不挡第一眼）
         enrichWordsAsync(song, lines)
@@ -193,7 +232,7 @@ class PlayerViewModel(private val container: AppContainer) : ViewModel() {
             container.lyricAligner.align(song, lines, duration, trustedDuration = playDuration > 0L)
         }.getOrNull()
         if (aligned != null) {
-            container.lyricsRepository.writeCache(song.key, aligned)
+            container.lyricsRepository.writeCache(song.key, aligned, song.title, song.artist)
             container.lyricsRepository.markAligned(song.key)
             if (aligned != lines && playbackState.value.currentSong?.key == song.key) {
                 baseLines = aligned
@@ -253,25 +292,134 @@ class PlayerViewModel(private val container: AppContainer) : ViewModel() {
             if (playbackState.value.currentSong?.key != song.key) return@launch
             baseLines = enriched
             publishLines()
-            container.lyricsRepository.writeCache(song.key, enriched)
+            container.lyricsRepository.writeCache(song.key, enriched, song.title, song.artist)
         }
     }
 
+    // ---------- 逐句对齐 ----------
+
+    /** 打点过程中累计的「这句真实时间 - 歌词时间」，取中位数就是整体偏移。 */
+    private val alignDeviations = mutableListOf<Long>()
+    /** 进校准前的偏移：取消要原样退回去。 */
+    private var alignBaseOffset = 0L
+    /** 手调累计量，叠在中位数之上。 */
+    private var alignManual = 0L
+    /** 上一次跳转的时刻：跳完需要一点时间让播放器真的落位。 */
+    private var lastAlignSeekAt = 0L
+
     /**
-     * 一键校准：把用户长按的那一句对齐到「此刻」，整份歌词随之平移并记住。
-     * 用于歌词版本与音频版本本身就差几秒、无法自动判断的个例。
+     * 开始逐句对齐：从长按的那一行起，先退回一小段前奏再播，
+     * 然后每听到一句开口点一下屏幕，点够几句取中位数。
+     *
+     * 不再沿用「长按哪句就把哪句拖到此刻」——那要求手又准又快，按慢半拍整份歌词都跟着错。
      */
-    fun alignLyricLine(lineTimeMs: Long) {
-        val song = playbackState.value.currentSong ?: return
-        if (baseLines.isEmpty()) return
-        val now = playbackState.value.positionMs
-        // lineTimeMs 已经是平移后的显示时间，差值直接累加到偏移上
-        val delta = now - lineTimeMs
-        if (kotlin.math.abs(delta) < 150L) return
-        offsetMs += delta
+    fun startLyricAlign(index: Int) {
+        if (baseLines.isEmpty() || index !in baseLines.indices) return
+        alignDeviations.clear()
+        alignBaseOffset = offsetMs
+        alignManual = 0L
+        _lyricAlign.value = LyricAlignUi(active = true, targetIndex = index, picked = 0, offsetMs = offsetMs)
+        jumpToAlignTarget(index)
+        if (!playbackState.value.isPlaying) container.playbackManager.togglePlayPause()
+    }
+
+    /** 听到这一句开口了：记一次，然后自动退到下一句的前奏。 */
+    fun tapLyricAlign() {
+        val alignState = _lyricAlign.value
+        if (!alignState.active) return
+        // 刚跳完位置的那一小段不接受打点：seek 还没落地时读到的位置是旧的，
+        // 连点两下会把上一句的时间记成这一句的，宁可忽略这一下
+        if (android.os.SystemClock.elapsedRealtime() - lastAlignSeekAt < ALIGN_TAP_COOLDOWN_MS) return
+        val line = baseLines.getOrNull(alignState.targetIndex) ?: return
+        // 位置减掉手指反应时间，得到「这一句真正开口」的时刻
+        val heardAt = playbackState.value.positionMs - ALIGN_TAP_LATENCY_MS
+        alignDeviations += heardAt - line.timeMs
+        offsetMs = alignOffsetNow()
         publishLines()
+
+        val next = alignState.targetIndex + 1
+        if (next >= baseLines.size) {
+            finishLyricAlign()
+            return
+        }
+        _lyricAlign.value = alignState.copy(
+            targetIndex = next,
+            picked = alignDeviations.size,
+            offsetMs = offsetMs,
+        )
+        jumpToAlignTarget(next)
+    }
+
+    /** 点早了 / 点晚了：撤掉最近这一笔，回到上一句重来。 */
+    fun undoLyricAlign() {
+        val alignState = _lyricAlign.value
+        if (!alignState.active || alignDeviations.isEmpty()) return
+        alignDeviations.removeAt(alignDeviations.lastIndex)
+        offsetMs = alignOffsetNow()
+        publishLines()
+        val back = (alignState.targetIndex - 1).coerceAtLeast(0)
+        _lyricAlign.value = alignState.copy(
+            targetIndex = back,
+            picked = alignDeviations.size,
+            offsetMs = offsetMs,
+        )
+        jumpToAlignTarget(back)
+    }
+
+    /** 不用打点也能微调：听完觉得还差一点点，就往左/右推 0.1 秒。 */
+    fun nudgeLyricAlign(forward: Boolean) {
+        if (!_lyricAlign.value.active) return
+        alignManual += if (forward) ALIGN_NUDGE_MS else -ALIGN_NUDGE_MS
+        offsetMs = alignOffsetNow()
+        publishLines()
+        _lyricAlign.value = _lyricAlign.value.copy(offsetMs = offsetMs)
+    }
+
+    /** 收工：偏移落库，下次进这首歌直接用。 */
+    fun finishLyricAlign() {
+        val alignState = _lyricAlign.value
+        if (!alignState.active) return
+        _lyricAlign.value = LyricAlignUi(active = false)
+        val song = playbackState.value.currentSong ?: return
+        // 一次都没打点就退出：等于没校准，恢复原偏移，别把 0 写进去
+        if (alignDeviations.isEmpty()) {
+            offsetMs = alignBaseOffset
+            publishLines()
+            return
+        }
         viewModelScope.launch {
             container.lyricsRepository.setCalibration(song.key, offsetMs)
         }
+    }
+
+    /** 放弃：偏移退回进入校准前的值，一个字都不落库。 */
+    fun cancelLyricAlign() {
+        if (!_lyricAlign.value.active) return
+        _lyricAlign.value = LyricAlignUi(active = false)
+        offsetMs = alignBaseOffset
+        alignDeviations.clear()
+        alignManual = 0L
+        publishLines()
+    }
+
+    /** 中位数：几笔里有一下按歪了也不至于把整体带跑。 */
+    private fun alignOffsetNow(): Long {
+        if (alignDeviations.isEmpty()) return alignBaseOffset + alignManual
+        val sorted = alignDeviations.sorted()
+        val mid = sorted.size / 2
+        val median = if (sorted.size % 2 == 1) {
+            sorted[mid]
+        } else {
+            (sorted[mid - 1] + sorted[mid]) / 2
+        }
+        return median + alignManual
+    }
+
+    /** 把播放头挪到目标行的前奏处：既不会错过开口，也不用从上一句开始干等。 */
+    private fun jumpToAlignTarget(index: Int) {
+        val line = baseLines.getOrNull(index) ?: return
+        val at = (line.timeMs + offsetMs - ALIGN_PREROLL_MS).coerceAtLeast(0L)
+        lastAlignSeekAt = android.os.SystemClock.elapsedRealtime()
+        container.playbackManager.seekTo(at)
     }
 }

@@ -39,3 +39,6 @@ _reference/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Kotlin 编译器会话临时文件
+.kotlin/

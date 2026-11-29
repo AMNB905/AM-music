@@ -14,6 +14,20 @@ import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/**
+ * 一条落盘的歌词缓存。
+ *
+ * [songKey] 为 null 表示这是 0.7.12 之前写下的老缓存——文件名只是哈希，歌名还原不出来了。
+ */
+data class CachedLyric(
+    val fileName: String,
+    val songKey: String?,
+    val title: String,
+    val artist: String,
+    val bytes: Long,
+    val savedAt: Long,
+)
+
 class LyricsRepository(private val context: Context) {
 
     private val prefs = context.getSharedPreferences("lyrics_mapping", Context.MODE_PRIVATE)
@@ -29,7 +43,7 @@ class LyricsRepository(private val context: Context) {
         runCatching { cacheDir().listFiles()?.forEach { it.delete() } }
         val edit = prefs.edit()
         prefs.all.keys
-            .filter { it.startsWith(KEY_ALIGNED) || it.startsWith(KEY_WORDS) }
+            .filter { it.startsWith(KEY_ALIGNED) || it.startsWith(KEY_WORDS) || it.startsWith(KEY_ENTRY) }
             .forEach(edit::remove)
         edit.putInt(KEY_FORMAT, CACHE_FORMAT).apply()
     }
@@ -81,7 +95,12 @@ class LyricsRepository(private val context: Context) {
         }.getOrNull()
     }
 
-    suspend fun writeCache(songKey: String, lines: List<LyricLine>) = withContext(Dispatchers.IO) {
+    suspend fun writeCache(
+        songKey: String,
+        lines: List<LyricLine>,
+        title: String? = null,
+        artist: String? = null,
+    ) = withContext(Dispatchers.IO) {
         if (lines.isEmpty()) return@withContext
         runCatching {
             val file = cacheFile(songKey)
@@ -92,7 +111,81 @@ class LyricsRepository(private val context: Context) {
                 file.writeBytes(tmp.readBytes())
                 tmp.delete()
             }
+            // 顺手记下这首歌是谁：缓存文件名是 songKey 的哈希，不记就再也没法还原成歌名
+            if (title != null) tagCache(songKey, title, artist.orEmpty())
         }
+    }
+
+    /**
+     * 给已经落盘的缓存补一条身份记录（歌名 / 歌手）。
+     *
+     * 命中旧缓存时调用：老版本只存了哈希文件名，列表里只能显示「未知曲目」。
+     */
+    fun tagCache(songKey: String, title: String, artist: String) {
+        prefs.edit()
+            .putString(KEY_ENTRY + fileName(songKey), songKey + SEP + title + SEP + artist)
+            .apply()
+    }
+
+    /**
+     * 列出全部歌词缓存，按最近写入排在前面——清理页要按照「听得最多的那几首」来挑。
+     */
+    suspend fun cachedEntries(): List<CachedLyric> = withContext(Dispatchers.IO) {
+        val files = runCatching {
+            cacheDir().listFiles()?.filter { it.isFile && it.name.endsWith(".lrc") }
+        }.getOrNull().orEmpty()
+        files.map { file ->
+            val parts = prefs.getString(KEY_ENTRY + file.name, null)?.split(SEP)
+            if (parts != null && parts.size >= 3) {
+                CachedLyric(
+                    fileName = file.name,
+                    songKey = parts[0],
+                    title = parts[1],
+                    artist = parts[2],
+                    bytes = file.length(),
+                    savedAt = file.lastModified(),
+                )
+            } else {
+                // 0.7.12 之前的缓存：只留了哈希文件名，歌名已无从还原
+                CachedLyric(
+                    fileName = file.name,
+                    songKey = null,
+                    title = "",
+                    artist = "",
+                    bytes = file.length(),
+                    savedAt = file.lastModified(),
+                )
+            }
+        }.sortedByDescending { it.savedAt }
+    }
+
+    /** 删一首的歌词缓存：连「已对齐 / 已查过逐字」的标记一起清，下次是干净的一遍。 */
+    suspend fun deleteCache(fileName: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            File(cacheDir(), fileName).delete()
+            prefs.edit()
+                .remove(KEY_ENTRY + fileName)
+                .remove(KEY_ALIGNED + fileName)
+                .remove(KEY_WORDS + fileName)
+                .apply()
+        }
+        Unit
+    }
+
+    /** 批量删：一次提交一次 prefs，删几十首也不会卡。 */
+    suspend fun deleteCaches(fileNames: Collection<String>) = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = cacheDir()
+            val edit = prefs.edit()
+            fileNames.forEach { name ->
+                File(dir, name).delete()
+                edit.remove(KEY_ENTRY + name)
+                edit.remove(KEY_ALIGNED + name)
+                edit.remove(KEY_WORDS + name)
+            }
+            edit.apply()
+        }
+        Unit
     }
 
     /** 这份缓存是否已经做过本地对齐（对齐过就不用每次再跑一遍算法）。 */
@@ -122,6 +215,7 @@ class LyricsRepository(private val context: Context) {
             val edit = prefs.edit()
             prefs.all.keys.filter { it.startsWith(KEY_ALIGNED) }.forEach(edit::remove)
             prefs.all.keys.filter { it.startsWith(KEY_WORDS) }.forEach(edit::remove)
+            prefs.all.keys.filter { it.startsWith(KEY_ENTRY) }.forEach(edit::remove)
             edit.apply()
         }
         Unit
@@ -190,7 +284,11 @@ class LyricsRepository(private val context: Context) {
         const val KEY_CALIB = "calib_"
         const val KEY_ALIGNED = "aligned_"
         const val KEY_WORDS = "words_"
+        const val KEY_ENTRY = "entry_"
         const val KEY_FORMAT = "cache_format"
+
+        /** 身份记录的字段分隔符：U+001F，歌名里不会出现。 */
+        const val SEP = "\u001f"
 
         /** 2 = 拼句行带分段时间（0.6.84）。 */
         const val CACHE_FORMAT = 2

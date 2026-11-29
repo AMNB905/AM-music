@@ -15,12 +15,16 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -34,13 +38,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.am.music.ui.components.RotatingLoadingHint
 import com.am.music.ui.components.SkeletonBlock
 import com.am.music.ui.theme.Motion
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -54,19 +62,30 @@ internal fun PlayerLyricsStage(
     isPlaying: Boolean,
     coverUrl: String?,
     onSeek: (Long) -> Unit,
-    onAlignLine: (Long) -> Unit,
+    /** 长按某一行歌词：进入逐句对齐，参数是行下标。 */
+    onAlignLine: (Int) -> Unit,
     onImportLyrics: () -> Unit,
     onBackToCover: () -> Unit,
     /** 当前这首的 key：用来区分「换了一首」——同一首内部的状态变化不该整块重放。 */
     songKey: String? = null,
+    /** 逐句对齐的进行态；active 时整屏点一下就是打点。 */
+    align: LyricAlignUi = LyricAlignUi(),
+    onAlignTap: () -> Unit = {},
+    onAlignUndo: () -> Unit = {},
+    onAlignNudge: (Boolean) -> Unit = {},
+    onAlignDone: () -> Unit = {},
+    onAlignCancel: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val aligning = align.active
     // 回封面的手势是「下滑 / 轻点空白」：不占位置、不出现按钮。
     // 下拉时整块歌词跟着手指走，松手够远就落回封面，不够远就弹回去。
+    // 校准期间整套手势让位：此刻整屏的点击都是「打点」，一下滑回封面就白对齐了。
     val pull = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val maxPullPx = with(LocalDensity.current) { 220.dp.toPx() }
     val thresholdPx = with(LocalDensity.current) { PULL_BACK_THRESHOLD.toPx() }
+    val haptics = LocalHapticFeedback.current
 
     // 刚进歌词页给一句提示，教一次手势就退场（之后完全靠手势，不再有按钮）
     var hintVisible by remember { mutableStateOf(true) }
@@ -82,19 +101,26 @@ internal fun PlayerLyricsStage(
                 translationY = pull.value
                 alpha = 1f - 0.35f * (pull.value / maxPullPx).coerceIn(0f, 1f)
             }
-            // 空白处轻点即回封面；列表行自己会消费点击（那是「跳到这句」），互不抢
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { onBackToCover() })
-            }
-            .draggable(
-                state = rememberDraggableState { delta ->
-                    scope.launch {
-                        pull.snapTo((pull.value + delta).coerceIn(0f, maxPullPx))
-                    }
-                },
-                orientation = Orientation.Vertical,
-                onDragStopped = {
-                    if (pull.value > thresholdPx) onBackToCover() else pull.animateTo(0f, Motion.settle())
+            .then(
+                if (aligning) {
+                    Modifier
+                } else {
+                    // 空白处轻点即回封面；列表行自己会消费点击（那是「跳到这句」），互不抢
+                    Modifier
+                        .pointerInput(Unit) {
+                            detectTapGestures(onTap = { onBackToCover() })
+                        }
+                        .draggable(
+                            state = rememberDraggableState { delta ->
+                                scope.launch {
+                                    pull.snapTo((pull.value + delta).coerceIn(0f, maxPullPx))
+                                }
+                            },
+                            orientation = Orientation.Vertical,
+                            onDragStopped = {
+                                if (pull.value > thresholdPx) onBackToCover() else pull.animateTo(0f, Motion.settle())
+                            },
+                        )
                 },
             ),
     ) {
@@ -164,15 +190,45 @@ internal fun PlayerLyricsStage(
                 onSeek = onSeek,
                 onAlignLine = onAlignLine,
                 coverUrl = coverUrl,
+                alignTargetIndex = if (aligning) align.targetIndex else null,
                 modifier = Modifier.fillMaxSize(),
             )
         }
 
         }
 
+        // 校准中：整片区域就是「打点键」。压在歌词之上、面板之下，
+        // 手指落在哪都算数，不用瞄准某一行，也就没有「按到空白被当成回封面」的分歧。
+        if (aligning) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAlignTap()
+                            },
+                        )
+                    },
+            )
+            AlignPanel(
+                align = align,
+                targetText = (lyricsState as? LyricsUiState.Ready)
+                    ?.lines?.getOrNull(align.targetIndex)?.text.orEmpty(),
+                onUndo = onAlignUndo,
+                onNudge = onAlignNudge,
+                onDone = onAlignDone,
+                onCancel = onAlignCancel,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth(),
+            )
+        }
+
         // 手势提示：一块很淡的胶囊，3 秒后自己退场，不是按钮
         AnimatedVisibility(
-            visible = hintVisible,
+            visible = hintVisible && !aligning,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 6.dp),
@@ -197,3 +253,98 @@ internal fun PlayerLyricsStage(
         }
     }
 }
+
+/**
+ * 逐句对齐面板。三层信息，从上到下：
+ * 这正在干什么（标题 + 完成 / 取消）、下一句是哪句、已经定了几句 + 手调。
+ *
+ * 刻意不做「下一步 / 再点一次」这类按钮：整屏点一下就够，面板只负责显示状态。
+ */
+@Composable
+private fun AlignPanel(
+    align: LyricAlignUi,
+    targetText: String,
+    onUndo: () -> Unit,
+    onNudge: (Boolean) -> Unit,
+    onDone: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .background(
+                MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                RoundedCornerShape(2.dp),
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "对齐歌词",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onCancel, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text(
+                    text = "取消",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = onDone, contentPadding = PaddingValues(horizontal = 8.dp)) {
+                Text("完成", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        Text(
+            text = targetText.ifBlank { "…" },
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Spacer(Modifier.height(2.dp))
+        HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (align.picked == 0) {
+                    "听到这句开口就点屏幕"
+                } else {
+                    "已定 ${align.picked} 句 · ${formatShift(align.offsetMs)}"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            PanelAction(text = "−0.1", enabled = true) { onNudge(false) }
+            PanelAction(text = "+0.1", enabled = true) { onNudge(true) }
+            PanelAction(text = "撤销", enabled = align.picked > 0, onClick = onUndo)
+        }
+    }
+}
+
+@Composable
+private fun PanelAction(text: String, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 8.dp),
+        modifier = Modifier.width(52.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            },
+        )
+    }
+}
+
+/** +320 → "+0.3s"：带符号，一眼看出是推后还是提前。 */
+private fun formatShift(ms: Long): String =
+    String.format(Locale.US, "%+.1fs", ms / 1000f)

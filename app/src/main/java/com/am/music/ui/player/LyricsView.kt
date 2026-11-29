@@ -83,9 +83,12 @@ fun LyricsView(
     positionMs: Long,
     isPlaying: Boolean,
     onSeek: (Long) -> Unit,
-    onAlignLine: (Long) -> Unit,
+    /** 长按某一行：进入逐句对齐，参数是这一行的下标。 */
+    onAlignLine: (Int) -> Unit,
     modifier: Modifier = Modifier,
     coverUrl: String? = null,
+    /** 校准中要盯住的那一行；null 表示正常跟着播放走。 */
+    alignTargetIndex: Int? = null,
 ) {
     if (lines.isEmpty()) {
         Box(modifier, contentAlignment = Alignment.Center) {
@@ -103,9 +106,12 @@ fun LyricsView(
     // 切行允许比人声早一点点（读字需要反应时间），但逐字扫光必须踩在真实时间上，
     // 不能再加这个提前量，否则整句里的高亮会系统性跑在声音前面。
     val linePosition = clockMs + LINE_LEAD_MS
-    val currentIndex = remember(lines, linePosition) {
+    // 校准中把「待打点的那一句」钉成当前行：播放头落在前奏里时也看得见在等哪句，
+    // 不然句子跟着位置走，用户分不清该听哪一行。
+    val playingIndex = remember(lines, linePosition) {
         lines.indexOfLast { it.timeMs <= linePosition }
     }
+    val currentIndex = alignTargetIndex ?: playingIndex
     val listState = rememberLazyListState()
     // 长按校准歌词行时给一下震动：不然改了时间轴也不知道自己按到了
     val haptics = LocalHapticFeedback.current
@@ -209,11 +215,14 @@ fun LyricsView(
                             .height(ROW_HEIGHT)
                             .padding(horizontal = LINE_H_PADDING)
                             .combinedClickable(
-                                onClick = { onSeek(line.timeMs) },
-                                // 长按校准这一行：先轻震一下，再动时间轴
+                                onClick = {
+                                    // 校准中点行不再跳转，免得一碰就打点、位置乱跑
+                                    if (alignTargetIndex == null) onSeek(line.timeMs)
+                                },
+                                // 长按这一行：轻震一下，进逐句对齐（从这句开始打点）
                                 onLongClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onAlignLine(line.timeMs)
+                                    onAlignLine(index)
                                 },
                             ),
                         contentAlignment = Alignment.CenterStart,

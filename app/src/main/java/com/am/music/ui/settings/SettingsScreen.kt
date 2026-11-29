@@ -87,6 +87,8 @@ import kotlinx.coroutines.launch
 fun SettingsScreen(
     container: AppContainer,
     modifier: Modifier = Modifier,
+    /** 歌词缓存不在这里一刀切：进子页面按歌挑，或者勾一批一起删。 */
+    onOpenLyricsCache: () -> Unit = {},
 ) {
     val quality by container.settingsRepository.quality.collectAsStateWithLifecycle()
     val themeMode by container.settingsRepository.themeMode.collectAsStateWithLifecycle()
@@ -380,19 +382,12 @@ fun SettingsScreen(
             ActionRow(
                 title = "歌词缓存",
                 subtitle = when {
-                    clearing == "歌词缓存" -> "正在清理…"
                     !snapshotReady -> "正在统计占用…"
+                    cacheSnapshot.lyricsBytes <= 0L -> "暂无"
                     else -> formatBytes(cacheSnapshot.lyricsBytes)
                 },
-                action = "清理",
-                onAction = {
-                    scope.launch {
-                        clearing = "歌词缓存"
-                        container.cacheRepository.clearLyrics()
-                        cacheSnapshot = container.cacheRepository.snapshot()
-                        clearing = null
-                    }
-                },
+                action = "管理",
+                onAction = onOpenLyricsCache,
             )
             ActionRow(
                 title = "已下载",

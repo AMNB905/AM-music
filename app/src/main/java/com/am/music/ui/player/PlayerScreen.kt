@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +89,7 @@ fun PlayerScreen(
 ) {
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
     val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+    val lyricAlign by viewModel.lyricAlign.collectAsStateWithLifecycle()
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
     // 定时剩余显示在 ⋯ 菜单里：设完不用再退回设置页确认它还在跑
     val sleepRemaining by container.sleepTimer.remainingSeconds.collectAsStateWithLifecycle()
@@ -103,6 +105,15 @@ fun PlayerScreen(
     var showSpeedDialog by remember { mutableStateOf(false) }
     // 清屏模式下系统返回键先退出清屏，不要直接把人踢出播放页
     BackHandler(enabled = clearScreen) { clearScreen = false }
+
+    // 对齐面板只在歌词页上：切回封面 / 退出播放页都等于放弃这次调整，
+    // 让偏移退回去，别留一个「看起来已经改过、其实没存」的时间轴在后台。
+    LaunchedEffect(showLyrics) {
+        if (!showLyrics) viewModel.cancelLyricAlign()
+    }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.cancelLyricAlign() }
+    }
 
     // ---- 封面入场：和小播放器那颗小封面接上 ----
     // 面板从底部升起，封面再额外长一层：从 44% 大小、偏左下、半透明长到原位——
@@ -264,10 +275,16 @@ fun PlayerScreen(
                             isPlaying = state.isPlaying,
                             coverUrl = song.coverUrl ?: song.albumArtUri?.toString(),
                             onSeek = viewModel::seekTo,
-                            onAlignLine = viewModel::alignLyricLine,
+                            onAlignLine = viewModel::startLyricAlign,
                             onImportLyrics = { importLauncher.launch(arrayOf("*/*")) },
                             onBackToCover = { showLyrics = false },
                             songKey = song.key,
+                            align = lyricAlign,
+                            onAlignTap = viewModel::tapLyricAlign,
+                            onAlignUndo = viewModel::undoLyricAlign,
+                            onAlignNudge = viewModel::nudgeLyricAlign,
+                            onAlignDone = viewModel::finishLyricAlign,
+                            onAlignCancel = viewModel::cancelLyricAlign,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -327,7 +344,12 @@ fun PlayerScreen(
                     positionMs = state.positionMs,
                     isPlaying = state.isPlaying,
                     onSeek = viewModel::seekTo,
-                    onAlignLine = viewModel::alignLyricLine,
+                    // 清屏里长按一句：先退出清屏，再进逐句对齐——对齐面板在常规播放页底部
+                    onAlignLine = { index ->
+                        clearScreen = false
+                        showLyrics = true
+                        viewModel.startLyricAlign(index)
+                    },
                     onExit = { clearScreen = false },
                 )
             }
