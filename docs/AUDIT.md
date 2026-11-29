@@ -277,3 +277,18 @@ key 数组和曲目列表是两份数据，只靠下标对齐；LazyList 的 pre
 - 安装包 `AMMusic-0.7.13-126.apk`（2,903,643 B）
 - SHA-256：`e06bcc63128418de7d05893b4815c7361e71888963049399ae789b53cb1146ce`
 - Release 上传后回传下载比对一致；已删最旧的 v0.7.8，线上留 0.7.13～0.7.9 五个。
+
+## 0.7.14 修复：进播放页必崩
+
+**改动**
+- `PlayerViewModel` 的 8 个内部状态字段（歌词行、整体偏移、验证键、逐句对齐累计等）从类中段前移到 `init` 之前。
+- 原因：`init` 里的 `viewModelScope.launch` 跑在 `Dispatchers.Main.immediate`，VM 在主线程构造时不会重新分派，协程体在构造过程中就同步执行 `loadLyrics`，读到的字段还是 null → `alignDeviations.clear()` 触发 `ArrayList.clear()` 空指针，进播放页即崩（0.7.13 报障）。第二个 `launch` 里的 `baseLines.isEmpty()` 是同一个坑，一并消除。
+
+**验证**
+- Windows 本机构建：`:app:assembleRelease` 成功（9m18s，R8 minify + shrinkResources 开）。
+- 未签名包 sha256 `8c403069f89f129c356dc928463b2d47fc841e8b2ec769ced6df2e7c87396b8e`（2,880,298 B）。
+- `aapt2` 核对 `versionCode=127 / versionName=0.7.14`；反编译 `<init>` 核对字段 `putfield` 全部早于两次 `launch`。
+- 本机 `apksigner` 签名（密钥由作者提供），证书 SHA-256 `33a8bef9…` 与更新器内校验值一致。
+- 安装包 `AMMusic-0.7.14-127.apk`（2,903,653 B）
+- SHA-256：`7f1f1c28f4fa998fb26160a473ce5aa7691fbcf9bc1d8a32d448083361b3ecbe`
+- Release 上传后回传下载比对一致（GitHub asset digest 同为 `7f1f1c28…`）；本轮 `-SkipPrune` 未清理，线上保留 0.7.14～0.7.9 六个。
