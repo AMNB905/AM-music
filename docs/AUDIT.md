@@ -273,3 +273,7 @@ key 数组和曲目列表是两份数据，只靠下标对齐；LazyList 的 pre
 - Windows 本机构建：`:app:compileReleaseKotlin` 通过，`:app:testDebugUnitTest` 20 个单测 / 0 失败，`:app:assembleRelease` 成功（4m48s）。
 - 未签名包 sha256 `fbdef8e5a1985fba9b329ace33dd4797e6db843a81f4b7caa63a21fe7aa8a7a2`（2,880,298 B）。
 - `aapt2` 核对 `versionCode=126 / versionName=0.7.13`。
+- 未签名包传到云主机后重新下载比对一致（`fbdef8e5…`）再签名；签名指纹 `33a8bef9…`。
+- 安装包 `AMMusic-0.7.13-126.apk`（2,903,643 B）
+- SHA-256：`e06bcc63128418de7d05893b4815c7361e71888963049399ae789b53cb1146ce`
+- Release 上传后回传下载比对一致；已删最旧的 v0.7.8，线上留 0.7.13～0.7.9 五个。
