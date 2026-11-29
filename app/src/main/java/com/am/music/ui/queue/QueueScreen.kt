@@ -272,8 +272,11 @@ fun QueueScreen(
                 val queueRows = queue.keyedRows { it.key }
                 itemsIndexed(queueRows, key = { _, row -> row.first }) { index, row ->
                     val song = row.second
+                    // 用列表行自己的 key（同曲重复时带 #n 后缀），别拿 song.key：
+                    // 重复曲目会两行一起变成「正在拖」，手势也会指错行
+                    val rowKey = row.first
                     val isCurrent = index == state.currentIndex
-                    val isDragging = draggingKey == song.key
+                    val isDragging = draggingKey == rowKey
                     // 拖动时这一格自己不再跟随列表动画，交给手指；其它行正常做位置动画
                     val dragY = if (isDragging) dragOffset else 0f
                     QueueSongRow(
@@ -299,8 +302,9 @@ fun QueueScreen(
                             viewModel.removeAt(index)
                         },
                         onDragStart = {
-                            draggingKey = song.key
-                            dragIndex = queueState.value.indexOfFirst { it.key == song.key }
+                            draggingKey = rowKey
+                            // 拖动期间队列顺序就是屏幕上的顺序，直接用这行现在的坐标
+                            dragIndex = index
                             dragOffset = 0f
                             autoScrollDir = 0
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -311,6 +315,8 @@ fun QueueScreen(
                             updateAutoScroll()
                         },
                         onDragEnd = {
+                            // 松手才把新顺序同步给播放器：一次 moveMediaItem，而不是每换一格一次
+                            viewModel.commitOrder()
                             draggingKey = null
                             dragIndex = -1
                             dragOffset = 0f
@@ -334,7 +340,7 @@ fun QueueScreen(
                                     scaleY = s
                                 }
                             },
-                        dragKey = song.key,
+                        dragKey = rowKey,
                     )
                 }
             }

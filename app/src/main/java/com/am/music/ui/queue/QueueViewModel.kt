@@ -13,7 +13,9 @@ class QueueViewModel(private val container: AppContainer) : ViewModel() {
     fun removeAt(index: Int) = container.playbackManager.removeFromQueue(index)
     fun insert(index: Int, song: com.am.music.data.model.Song) =
         container.playbackManager.insertIntoQueue(song, index)
+    /** 拖动途中：只重排本地队列，播放器等松手再对齐（否则每次换格都要打一轮 binder）。 */
     fun moveBy(from: Int, direction: Int) =
-        container.playbackManager.moveInQueue(from, (from + direction).coerceAtLeast(0))
+        container.playbackManager.moveInQueueLocal(from, (from + direction).coerceAtLeast(0))
+    fun commitOrder() = container.playbackManager.commitQueueOrder()
     fun clear() = container.playbackManager.clearQueue()
 }

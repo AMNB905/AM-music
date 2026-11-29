@@ -114,6 +114,9 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     /** 正在跑的淡入淡出；连续点 pause/play 时取消上一条，避免两条曲线打架。 */
     private var fadeJob: Job? = null
 
+    /** 上一次点击想要的播放状态：渐隐期间 isPlaying 是旧值，靠它判断这一下是「暂停」还是「继续」。 */
+    private var wantPlaying: Boolean? = null
+
     /** 队列补料：同一时刻只跑一条，避免并发 append 把顺序打乱。 */
     private var fillJob: Job? = null
 
@@ -158,6 +161,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
+            wantPlaying = null
             syncState()
             watchBuffering(playbackState)
             // 窗口放完了：交给虚拟队列决定下一首（列表循环回到第一首、单曲循环原地重来）
@@ -175,6 +179,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         override fun onRepeatModeChanged(repeatMode: Int) = syncState()
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = syncState()
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            // 渐隐/渐入走完了：意图交还给播放器的真实状态，别让一次点击的旧意图一直挂着
+            wantPlaying = null
             syncState()
             updatePositionPolling()
         }
@@ -516,14 +522,17 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
     fun togglePlayPause() {
         val connected = controller ?: return
-        when {
-            connected.isPlaying -> pauseWithFade(connected)
+        // 渐隐要几百毫秒，这段时间 isPlaying 还是旧值：照它判会把「我要播」当成「再暂停一次」，
+        // 所以记住上一次点出来的意图，按意图翻，而不是按播放器的当前状态翻。
+        val intendsPlaying = wantPlaying ?: connected.isPlaying
+        if (intendsPlaying) {
+            wantPlaying = false
+            pauseWithFade(connected)
+        } else {
+            wantPlaying = true
             // 顺序播放停在结尾时按播放 = 重放这一首，而不是「按了没反应」
-            connected.playbackState == Player.STATE_ENDED -> {
-                connected.seekTo(0L)
-                playWithFadeIn(connected)
-            }
-            else -> playWithFadeIn(connected)
+            if (connected.playbackState == Player.STATE_ENDED) connected.seekTo(0L)
+            playWithFadeIn(connected)
         }
     }
 
@@ -543,10 +552,10 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     private fun pauseWithFade(connected: MediaController) {
         fadeJob?.cancel()
         fadeJob = scope.launch {
-            val steps = FADE_STEPS
+            val steps = PAUSE_FADE_STEPS
             for (i in 1..steps) {
                 runCatching { connected.volume = 1f - i.toFloat() / steps }
-                delay(FADE_STEP_MS)
+                delay(PAUSE_FADE_STEP_MS)
             }
             runCatching { connected.pause() }
             runCatching { connected.volume = 1f }
@@ -554,15 +563,20 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     }
 
     /** 恢复播放同样淡入：先把音量压到 0，出声后 240ms 内推回 1。 */
+    /**
+     * 起播不再从 0dB 往上爬：原来 240ms 全程静音，听感就是「按了没动静、然后再出声」。
+     * 现在从 0.4 起、140ms 推到 1，照样没有爆音，但声音是跟着按键立刻出来的。
+     */
     private fun playWithFadeIn(connected: MediaController) {
         fadeJob?.cancel()
         fadeJob = scope.launch {
-            runCatching { connected.volume = 0f }
+            runCatching { connected.volume = PLAY_FADE_START }
             runCatching { connected.play() }
-            val steps = FADE_STEPS
+            val steps = PLAY_FADE_STEPS
+            val span = 1f - PLAY_FADE_START
             for (i in 1..steps) {
-                runCatching { connected.volume = i.toFloat() / steps }
-                delay(FADE_STEP_MS)
+                runCatching { connected.volume = PLAY_FADE_START + span * i / steps }
+                delay(PLAY_FADE_STEP_MS)
             }
             runCatching { connected.volume = 1f }
         }
@@ -626,6 +640,59 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
      * 只动虚拟顺序；如果两端都在窗口里，顺便把播放器里的顺序也挪一下（不打断播放）。
      * 在窗口外的话，等它被铺进窗口时自然按新顺序进来。
      */
+    /**
+     * 拖动排序途中的每一步：只动虚拟队列和 UI，不碰播放器。
+     *
+     * 以前每越过半行就调一次 moveMediaItem + syncState：一次拖动要发十几轮 binder
+     * （moveMediaItem、isPlaying、currentPosition、duration），主线程被这些同步调用
+     * 卡住，卡片就跟不上手指——手感上就是「脱手」。排序真正落到播放器只在松手时做一次。
+     */
+    fun moveInQueueLocal(from: Int, to: Int) {
+        if (from == to) return
+        if (from !in virtual.indices || to !in 0..virtual.size) return
+        val currentKey = virtual.getOrNull(vIndex)?.key
+        virtual = virtual.toMutableList().apply {
+            val song = removeAt(from)
+            add(to.coerceIn(0, size), song)
+        }
+        vIndex = virtual.indexOfFirst { it.key == currentKey }.takeIf { it >= 0 } ?: vIndex
+        publishQueueOnly()
+    }
+
+    /** 松手时收尾：把播放器窗口的顺序对齐到新队列，只同步一次。 */
+    fun commitQueueOrder() {
+        realignWindowToQueue()
+        syncState()
+    }
+
+    /**
+     * 队列顺序变了之后，让播放器里那一小段窗口跟着排好——**不重建、不 prepare**。
+     *
+     * 以前顺序一变就 rebuildWindow(只放当前一首 + prepare)，在线曲目等于把码流扔掉重拉，
+     * 听感就是「切一下模式，停半秒，再响」。moveMediaItem 是就地挪，正在播的那首不停。
+     * 返回 false 表示窗口里根本没有当前这首（只能交给调用方重建）。
+     */
+    private fun realignWindowToQueue(): Boolean {
+        val connected = controller ?: return false
+        reindexWindowByKey()
+        if (controllerIndexOf(vIndex) < 0) return false
+        if (win.size > 1) {
+            val target = win.sortedBy { it.vIndex }
+            if (target.map { it.song.key } != win.map { it.song.key }) {
+                // 选择排序：窗口只有十几项，最多几次 moveMediaItem
+                for (i in target.indices) {
+                    if (win[i].song.key == target[i].song.key) continue
+                    val fromPos = win.indexOfFirst { it.song.key == target[i].song.key }
+                    if (fromPos < 0) continue
+                    runCatching { connected.moveMediaItem(fromPos, i) }
+                    val item = win.removeAt(fromPos)
+                    win.add(i, item)
+                }
+            }
+        }
+        return true
+    }
+
     fun moveInQueue(from: Int, to: Int) {
         if (from == to) return
         // to 允许等于 size：插到队尾（playNext 在「当前是最后一首」时会走到这个位置）
@@ -774,11 +841,33 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             }
             PlayMode.SINGLE_LOOP -> return
         }
-        // 顺序变了，窗口里的坐标已经不对：用当前曲目原地重建（接着当前位置放）
-        val song = virtual.getOrNull(vIndex) ?: return
-        val position = controller?.currentPosition ?: 0L
-        val wasPlaying = controller?.isPlaying ?: false
-        rebuildWindow(vIndex, song, play = wasPlaying, positionMs = position)
+        // 顺序变了：窗口里的坐标跟着重算，但**只是把这几项挪个位置**。
+        // 绝不在这里 setMediaItems + prepare——那会把码流丢掉重拉，切换模式就听见一下停顿。
+        val connected = controller ?: return
+        if (!realignWindowToQueue()) {
+            // 极少数情况（当前曲不在窗口里，比如队列刚被外部改过）才退回重建
+            val song = virtual.getOrNull(vIndex) ?: return
+            val position = connected.currentPosition
+            val wasPlaying = connected.isPlaying
+            rebuildWindow(vIndex, song, play = wasPlaying, positionMs = position)
+            return
+        }
+        // 洗牌之后窗口里那几首在新顺序里已经不相邻，留着只会让「下一首」落空、还得现签。
+        // 这时候只留正在播的那一首（removeMediaItem 不会打断它），其余交给 kickFill 按新顺序补。
+        val orders = win.map { it.vIndex }.sorted()
+        val contiguous = orders.isNotEmpty() && orders.last() - orders.first() + 1 == orders.size
+        if (!contiguous) {
+            val cur = controllerIndexOf(vIndex)
+            if (cur >= 0) {
+                for (i in win.indices.reversed()) {
+                    if (i == cur) continue
+                    runCatching { connected.removeMediaItem(i) }
+                    win.removeAt(i)
+                }
+            }
+        }
+        syncState()
+        kickFill()
     }
 
     private fun applyMode(controller: MediaController, mode: PlayMode) {
@@ -920,6 +1009,15 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
     // ------------------------------------------------------------------ 状态同步
 
+    /**
+     * 只更新队列/下标，不去问播放器（isPlaying / currentPosition / duration 都是同步 binder 调用）。
+     * 拖动排序每秒要重排十几次，用这个才不会把主线程拖住。
+     */
+    private fun publishQueueOnly() {
+        val last = _state.value
+        _state.value = last.copy(queue = virtual, currentIndex = vIndex)
+    }
+
     private fun syncState() {
         val connected = controller ?: return
         val currentSong = if (vIndex in virtual.indices) virtual[vIndex] else win.getOrNull(connected.currentMediaItemIndex)?.song
@@ -1001,8 +1099,14 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         private val SPEED_STEPS = floatArrayOf(0.75f, 1f, 1.25f, 1.5f, 2f)
 
         /** 淡入/淡出：12 步 × 20ms ≈ 240ms。 */
-        private const val FADE_STEPS = 12
-        private const val FADE_STEP_MS = 20L
+        /** 暂停：120ms 收干净，按下去就该停，别让人以为没点上。 */
+        private const val PAUSE_FADE_STEPS = 6
+        private const val PAUSE_FADE_STEP_MS = 20L
+
+        /** 起播：从 0.4 起、140ms 推到 1。声音立刻出来，只是不「啪」一下。 */
+        private const val PLAY_FADE_START = 0.4f
+        private const val PLAY_FADE_STEPS = 7
+        private const val PLAY_FADE_STEP_MS = 20L
 
         /**
          * 后面常备几首已签好的：正常播放永远不断档。

@@ -207,3 +207,25 @@ key 数组和曲目列表是两份数据，只靠下标对齐；LazyList 的 pre
 - 签名指纹 `33a8bef9…`；`aapt2` 核对 `versionCode=123 / versionName=0.7.10`。
 - 安装包 `AMMusic-0.7.10-123.apk`（2,887,259 B）
 - SHA-256：`9b6c9216ae1fff8ca69574bad9bce408a98627ce393d7fe2d38b77e7b618d8ef`
+
+## 0.7.11（124）：两处手感动刀子——拖动脱手、切模式断一下
+
+**队列拖动为什么会「脱手」**
+- 每越过半行就调一次 `moveMediaItem` + `syncState()`，而 `syncState` 里 `isPlaying / currentPosition / duration` 全是同步 binder 调用，外加一次落盘；一次拖动要打十几轮 IPC，主线程被卡住，卡片自然追不上手指。
+- 现在拖动期间只重排虚拟队列、只推 UI（`moveInQueueLocal` + `publishQueueOnly`，不碰播放器、不落盘）；松手时 `commitQueueOrder()` 用 `moveMediaItem` 就地排一次窗口，再 `syncState` 一次。
+- 拖动的身份识别改用行 key（同曲重复时带 `#n`），不再用 `song.key`：以前队列里同一首出现两行会一起变成「正在拖」，手势也可能指错行。
+
+**切播放模式为什么会「停一下再响」**
+- `applyQueueOrderingForMode` 原来无论什么模式都在末尾 `rebuildWindow`：`setMediaItems(只放当前这一首)` + `prepare()` + `play()`。等于把码流丢掉重拉，在线曲目必然停半秒。
+- 现在只重算虚拟坐标，用 `moveMediaItem` 把窗口就地排好（`realignWindowToQueue`），**不 setMediaItems、不 prepare**，正在播的那首不断。
+- 洗牌会让窗口里那几首在新顺序里不相邻，这时只保留当前这一首（`removeMediaItem` 不打断播放），剩下的交给 `kickFill` 按新顺序补；从随机切回列表循环则窗口本来就连续，直接留用。
+
+**顺带**
+- 暂停/继续的渐隐缩短：暂停 240ms→120ms，起播不再从 0 静音爬坡，改成从 0.4 起 140ms 推到 1，按下去就有声。
+- 暂停/续播按「上一次点击的意图」判，而不是按渐隐期间还停在旧值的 `isPlaying`；播放器状态一变就清掉意图，不会一直挂着。
+
+**验证**
+- `:app:compileReleaseKotlin` 通过；`testDebugUnitTest` 20 个单测 / 0 失败；`:app:assembleRelease` 成功。
+- 签名指纹 `33a8bef9…`；`aapt2` 核对 `versionCode=124 / versionName=0.7.11`。
+- 安装包 `AMMusic-0.7.11-124.apk`（2,887,259 B）
+- SHA-256：`dc0168bab55f5b541655d60ca0c5261419192b89ff3d657c0144fa18c31dcc31`
