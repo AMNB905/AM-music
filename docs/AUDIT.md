@@ -241,3 +241,10 @@ key 数组和曲目列表是两份数据，只靠下标对齐；LazyList 的 pre
 - 识曲页：录音/粘贴/时间区间/结果页的提示全部缩短；解析阶段不再解释「平台风控可能要等十几秒」。
 - 下载、定时、更新、收藏、本地、歌单、导入、榜单、最近播放、封面裁剪、相册权限的空态与说明同步精简。
 - 清理确认弹窗保留「删什么、多少、能不能恢复」，去掉多余从句。
+
+**验证**
+- 构建在 Windows 本机（`C:\AM2.0`，JDK 17 + Gradle 8.13 + SDK 36）完成：`:app:compileReleaseKotlin` 通过，`:app:testDebugUnitTest` 20 个单测 / 0 失败，`:app:assembleRelease` 成功。
+- 未签名包 sha256 `5f477ca8c757976cc201593bf84d88709268c5ed675a8b83f6e3ae491d5db7a1`（2,863,914 B），云主机侧重新下载比对一致后再签名。
+- 签名指纹 `33a8bef9…`；`aapt2` 核对 `versionCode=125 / versionName=0.7.12`。
+- 安装包 `AMMusic-0.7.12-125.apk`（2,887,259 B）
+- SHA-256：`bca66ab7975b7060ab8053912bac0107af01eb44e05c957212775a8f57208a28`
