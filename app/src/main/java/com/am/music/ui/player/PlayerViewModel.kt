@@ -80,6 +80,25 @@ class PlayerViewModel(private val container: AppContainer) : ViewModel() {
     ) { state, ids -> state.currentSong?.key in ids }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    // ---------- 内部状态 ----------
+    // 这些字段必须声明在 init 之前。init 里的 viewModelScope.launch 跑在
+    // Dispatchers.Main.immediate 上，VM 构造时（当前已在线程主线程）不会重新分派，
+    // 协程体会在构造过程中同步执行；字段若声明在 init 之后，读到的就是 null / 0。
+    // 0.7.13 进播放页的 NPE（alignDeviations.clear()）就是这么来的——挪动前先读这段。
+    private var baseLines: List<LyricLine> = emptyList()
+    private var offsetMs = 0L
+    private var validatedKey: String? = null
+    private var autoAlignedKey: String? = null
+
+    /** 打点过程中累计的「这句真实时间 - 歌词时间」，取中位数就是整体偏移。 */
+    private val alignDeviations = mutableListOf<Long>()
+    /** 进校准前的偏移：取消要原样退回去。 */
+    private var alignBaseOffset = 0L
+    /** 手调累计量，叠在中位数之上。 */
+    private var alignManual = 0L
+    /** 上一次跳转的时刻：跳完需要一点时间让播放器真的落位。 */
+    private var lastAlignSeekAt = 0L
+
     init {
         viewModelScope.launch {
             container.playbackManager.state
@@ -161,11 +180,6 @@ class PlayerViewModel(private val container: AppContainer) : ViewModel() {
         val song = playbackState.value.currentSong ?: return
         viewModelScope.launch { container.favoritesRepository.toggle(song) }
     }
-
-    private var baseLines: List<LyricLine> = emptyList()
-    private var offsetMs = 0L
-    private var validatedKey: String? = null
-    private var autoAlignedKey: String? = null
 
     /**
      * 歌词来源优先级：用户导入的 LRC → 本地同名 .lrc → **磁盘缓存** → 在线接口
@@ -297,15 +311,6 @@ class PlayerViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     // ---------- 逐句对齐 ----------
-
-    /** 打点过程中累计的「这句真实时间 - 歌词时间」，取中位数就是整体偏移。 */
-    private val alignDeviations = mutableListOf<Long>()
-    /** 进校准前的偏移：取消要原样退回去。 */
-    private var alignBaseOffset = 0L
-    /** 手调累计量，叠在中位数之上。 */
-    private var alignManual = 0L
-    /** 上一次跳转的时刻：跳完需要一点时间让播放器真的落位。 */
-    private var lastAlignSeekAt = 0L
 
     /**
      * 开始逐句对齐：从长按的那一行起，先退回一小段前奏再播，
