@@ -28,7 +28,7 @@ internal object Secrets {
     )
     private val SEED_ORDER = intArrayOf(5, 2, 7, 0, 4, 1, 6, 3)
 
-    private const val BASE_URL_BLOB = "YTdjM2UxNTm1t8hHRW1GRdX7fYDdi0zLfs9NwB7vfMl5ilqUovVzIg=="
+    private const val BASE_URL_BLOB = "BMdEvDf3RXXAV73Cmd+P07uXY2R9+Hhq0t4eige5SN4wv4KMtQaznQ=="
     private const val KEY_ID_BLOB = "XYH3CivkkTdU+bk4XSvGyOJbZpFAXKX2"
     private const val PATHS_BLOB = "8fwPbpWJpvhy/gF8vGW/Uesjokdd9CMscFSBfYFYWjyIGUUvSzLqiiol7+Xgap+0sV3JdY7Fmth92x5Oh4TcYvPZvmQok1AoyNTPjmlbx4w2JR4zHxeqPEgbGLRheFo3+fLqY3C88vaDXNVuvCeBWKbLd42FieEuzjds0/d3ns55U9T+m+9tJXh9bTIIh21RNJASCloC53y0FRMzejvyhpOIefdDdtrC4ec5FV8ArUJ+xU2Yv+p5EErHQnbFz5IJV/YQEjLTowqE1rPT2ktUpRMQTfaUaeZe5QdVD1bI4DpEikerJe171DraN2DxrG/FiQOEU1wQT4g5zfWZ4b1kI5cC/B9Hdg9Fs/O3X+ORw3RwNeR+dTMolroiQjDXDgXzYn643LYYKOO8QEqYDRpi0kuc8ry25PedzFsZLQcmRsLDxlDmMBAOg7kGe7NCz6UMyw6IBk6pJHqizyxv8X/h7SAUV2meT4534cD0AGJ5KJ0upvn7g0UD5s3F/dGdJiSNU/n/vOcTrokjNBfQ36CpSYjTvilXb04w2srozN1JeoByqWs6b7aasE3S3AOS5+Cg4NPQQvzC7lxkZD1C5ebo9CzMhVEP5q8VaSdq2RDoC7ZdndJLiz6y33p18mVYvXQ7iq+L8wSmGx1mV60lq+9TZ5mC7bwsZEcXVetwoTFt6IFk8ZQB1SCq61KSgMMNb6DxuxFnqFOKnuU4A17ZKCap3lojmM1VvVFsrlHwGEz+pMB3cX2aFWjdquMRDpMHhrpoTI8F0HK8KkSInRckwzmH+SK3U8T5TMSg4+Zxykd4/FrJrKjNJJOSiQ=="
     private const val APP_SECRET_BLOB = "MeC3TYoSxW/GoiR7AVNOLWwbBv07YqeMTewjwpTCssd/vXRkRuubQ6LSUiGNfHJ/w+yTatl40/uw7NEPBX/YaSYPgGgQ40E/9LBqLJA+//pOiJ+GtTblnQ=="
