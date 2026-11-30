@@ -292,3 +292,16 @@ key 数组和曲目列表是两份数据，只靠下标对齐；LazyList 的 pre
 - 安装包 `AMMusic-0.7.14-127.apk`（2,903,653 B）
 - SHA-256：`7f1f1c28f4fa998fb26160a473ce5aa7691fbcf9bc1d8a32d448083361b3ecbe`
 - Release 上传后回传下载比对一致（GitHub asset digest 同为 `7f1f1c28…`）；本轮 `-SkipPrune` 未清理，线上保留 0.7.14～0.7.9 六个。
+
+
+## 0.7.15（128）：接入汽水音源
+
+**形态**：在线音乐新增第三页签「汽水」。搜索与取流走服务端 PHP（`qs/api/search`、`qs/api/url`）；服务端拿到直链后自带时效签名再给 App，App 与 QQ / 网易云一样只拿 `data.url`，不碰新密钥。解密在服务端完成并落缓存，`/api/stream` 支持 Range（拖进度、断点续传都走它）。榜单 / 每日 / 歌单 / 相似 / 资料对汽水没有入口；歌词按暂无处理，跨源补时只在 QQ / 网易云之间做。汽水页签只探活不误报「音源挂了」。
+
+**Secrets 路径表**：追加 `p26=qs/api/search`、`p27=qs/api/url`、`p28=qs/api/health`，整表重加密替换（回验逐字一致）。
+
+**验证**
+- `:app:assembleRelease` 通过；`testDebugUnitTest` 全绿。
+- 签名指纹 `33a8bef9…`；`versionCode=128 / versionName=0.7.15`。
+- 安装包 `AMMusic-0.7.15-128.apk`（2,903,643 B）
+- SHA-256：`fd61b14a6aff545c8ea7d92e84094c51ec59862fe8b4039ae3282a94ba347ab7`
