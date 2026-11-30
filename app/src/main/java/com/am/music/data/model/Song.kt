@@ -7,7 +7,8 @@ enum class SongSource { LOCAL, ONLINE }
 /** 在线音源平台；key 与后端路由前缀一致（/Music/qq/、/Music/wy/）。 */
 enum class OnlinePlatform(val key: String, val label: String) {
     QQ("qq", "QQ音乐"),
-    NETEASE("netease", "网易云");
+    NETEASE("netease", "网易云"),
+    QISHUI("qishui", "汽水");
 
     companion object {
         fun fromKey(key: String?): OnlinePlatform? = entries.firstOrNull { it.key == key }

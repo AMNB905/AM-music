@@ -329,6 +329,20 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
             )
         }
         viewModelScope.launch {
+            // 汽水只有搜索，没有榜单/每日/歌单这些发现页内容——探活即可，
+            // 不能因为「发现内容为空」误报「音源挂了」。
+            if (platform == OnlinePlatform.QISHUI) {
+                val reachable = runCatching { repository.health(platform) }.getOrDefault(false)
+                _uiState.update {
+                    if (it.platform == platform) {
+                        it.copy(reachable = reachable, isSearching = false, isRefreshing = false)
+                    } else {
+                        it
+                    }
+                }
+                discoverByPlatform[platform] = DiscoverFeed(reachable = reachable)
+                return@launch
+            }
             if (!hasContent) {
                 val snapshot = runCatching { repository.discoverSnapshot(platform, DAILY_LIMIT) }.getOrNull()
                 if (snapshot != null && _uiState.value.platform == platform) {

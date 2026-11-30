@@ -102,6 +102,8 @@ class LyricAligner(private val online: OnlineMusicRepository) {
     suspend fun enrichWords(song: Song, lines: List<LyricLine>): List<LyricLine> {
         if (lines.isEmpty() || lines.count { it.hasWords } >= 3) return lines
         val platform = song.platform ?: return lines
+        // 跨音源补时只在 QQ/网易云之间做；汽水没有歌词接口，也不参与跨源配对
+        if (platform != OnlinePlatform.QQ && platform != OnlinePlatform.NETEASE) return lines
         val target = if (platform == OnlinePlatform.QQ) OnlinePlatform.NETEASE else OnlinePlatform.QQ
         val keyword = "${song.title} ${song.artist}".trim()
         val candidates = runCatching { online.search(keyword, target) }.getOrNull() ?: return lines
@@ -151,6 +153,8 @@ class LyricAligner(private val online: OnlineMusicRepository) {
         platform: OnlinePlatform,
         durationMs: Long,
     ): List<LyricLine>? {
+        // 只在 QQ/网易云之间跨源对齐；汽水歌词按暂无处理，不做跨源搜索
+        if (platform != OnlinePlatform.QQ && platform != OnlinePlatform.NETEASE) return null
         val target = if (platform == OnlinePlatform.QQ) OnlinePlatform.NETEASE else OnlinePlatform.QQ
         val keyword = "${song.title} ${song.artist}".trim()
         val candidates = online.search(keyword, target)
