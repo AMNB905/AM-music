@@ -145,14 +145,17 @@ class MusicApi(
 
     suspend fun lyrics(song: Song): String? = withContext(Dispatchers.IO) {
         val platform = song.platform ?: return@withContext null
-        val body = when (platform) {
+        val raw = when (platform) {
             OnlinePlatform.QQ -> request(p("p05"), mapOf("mid" to song.id))
+                ?.let { runCatching { JSONObject(it).optString("data") }.getOrNull() }
             OnlinePlatform.NETEASE -> request(p("p06"), mapOf("id" to song.id))
-            // 汽水没有歌词接口，播放页按暂无歌词处理
-            OnlinePlatform.QISHUI -> null
+                ?.let { runCatching { JSONObject(it).optString("data") }.getOrNull() }
+            // 汽水：服务端把 track_v2 里的 KRC 逐字歌词转成了逐字 LRC，data 是对象取 content
+            OnlinePlatform.QISHUI -> request(p("p29"), mapOf("id" to song.id))
+                ?.let { runCatching { JSONObject(it).optJSONObject("data")?.optString("content").orEmpty() }.getOrNull() }
         } ?: return@withContext null
         runCatching {
-            normalizeLrc(JSONObject(body).optString("data"))
+            normalizeLrc(raw)
         }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
