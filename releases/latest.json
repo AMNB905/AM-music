@@ -1,0 +1,14 @@
+{
+  "latest": {
+    "code": 135,
+    "name": "0.7.22",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.22/AMMusic-0.7.22.apk",
+    "notes": "更新路线全面切换 GitHub：只读 GitHub Releases 与仓库内清单，不再依赖自家域名 version.json。同签名覆盖安装。",
+    "asset": "AMMusic-0.7.22.apk",
+    "size": 2920037
+  },
+  "force": {
+    "belowCode": 29,
+    "message": "当前版本已停止支持（安全升级），请更新到最新版后继续使用。"
+  }
+}
