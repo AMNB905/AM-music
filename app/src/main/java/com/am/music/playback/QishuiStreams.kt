@@ -336,11 +336,24 @@ fun parseQishuiStructure(head: ByteArray): QishuiStreamStructure {
         val s1 = stsd.dataEnd.toInt()
         val idx = b.indexOf("enca", s0, s1)
         if (idx > s0 + 4) {
-            // enca 的子 box frma 在 enca 数据段开头：[size][frma][format]
-            val frmaSize = b.u32(idx + 8).toInt()
-            if (frmaSize >= 12 && idx + 8 + frmaSize <= s1 && b.type(idx + 12) == "frma") {
+            // enca 的子 box 顺序不固定（esds 可能排在 sinf/frma 前面）：在 enca 数据段内
+            // 逐个扫子 box 找 frma，原编码格式在 frma 数据里（[size][frma][format]）
+            val encaEnd = idx - 4 + b.u32(idx - 4).toInt()
+            var pos = idx + 8
+            while (pos + 12 <= encaEnd && pos + 12 <= s1) {
+                val csz = b.u32(pos).toInt()
+                if (csz < 8) break
+                if (b.type(pos + 4) == "frma") {
+                    patchOffset = idx.toLong()
+                    patchBytes = head.copyOfRange(pos + 8, pos + 12)
+                    break
+                }
+                pos += csz
+            }
+            // frma 缺失时按 PHP 参照回退默认原始格式 mp4a（补丁本身照打：enca 必须还原）
+            if (patchOffset < 0) {
                 patchOffset = idx.toLong()
-                patchBytes = head.copyOfRange(idx + 16, idx + 20)
+                patchBytes = "mp4a".toByteArray(Charsets.ISO_8859_1)
             }
         }
     }
