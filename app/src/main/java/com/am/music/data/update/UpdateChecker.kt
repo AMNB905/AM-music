@@ -227,10 +227,10 @@ class UpdateChecker(
 
     // ------------------------------------------------------- 老 version.json
 
-    /** 兜底：GitHub 不可达时，仍按自家域名下的 version.json 判断。 */
+    /** 兜底：GitHub 不可达时，仍按自家域名下的 version.json 判断（允许其指向 GitHub 下载，主仓库是公开的）。 */
     private fun cloud(): UpdateInfo? {
         val raw = fetchCloud() ?: return null
-        return parseManifest(raw, allowGithub = false)
+        return parseManifest(raw, allowGithub = true)
     }
 
     private fun parseManifest(raw: String, allowGithub: Boolean): UpdateInfo? {
@@ -316,9 +316,9 @@ class UpdateChecker(
         const val GH_CACHE_MS = 30L * 60 * 1000
         val USER_AGENT get() = "AMMusic/" + com.am.music.BuildConfig.VERSION_NAME + " (Android)"
 
-        /** 发版脚本写进 release 正文的两行机器可读标记。 */
-        val MARKER_CODE = Regex("(?m)^\\s*versionCode\\s*[:=]\\s*(\\d+)\\s*$")
-        val MARKER_FORCE = Regex("(?m)^\\s*forceBelow\\s*[:=]\\s*(\\d+)\\s*$")
+        /** 发版脚本写进 release 正文的两行机器可读标记（兼容列表项「- versionCode: 132」与无冒号写法）。 */
+        val MARKER_CODE = Regex("(?m)^\\s*[-*]?\\s*versionCode\\s*[:=]?\\s*(\\d+)\\s*$")
+        val MARKER_FORCE = Regex("(?m)^\\s*[-*]?\\s*forceBelow\\s*[:=]?\\s*(\\d+)\\s*$")
 
         /** 资产名 `AMMusic-0.7.0-113.apk` 尾部的版本号。 */
         val ASSET_CODE = Regex("""-(\d+)\.apk$""", RegexOption.IGNORE_CASE)
