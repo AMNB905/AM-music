@@ -1,13 +1,16 @@
 package com.am.music.playback
 
 import android.content.Intent
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -44,7 +47,43 @@ class PlaybackService : MediaSessionService() {
 
         // 音频链路：内存缓存 → SimpleCache 磁盘缓存 → 网络。
         // FLAG_IGNORE_CACHE_ON_ERROR 保证缓存文件损坏时不会一首歌彻底播不了，退化为直接回源。
-        val upstream: DataSource.Factory = DefaultDataSource.Factory(this)
+        // 汽水流是加密 CDN 直链：命中 QishuiStreamRegistry 时换解密数据源（边读边解），
+        // 缓存层位于其外侧，落盘的已是解密后的明文。其他音源走默认链路。
+        val defaultUpstream: DataSource.Factory = DefaultDataSource.Factory(this)
+        val upstream: DataSource.Factory = DataSource.Factory {
+            object : DataSource {
+                val delegate = defaultUpstream.createDataSource()
+                var decrypting: QishuiDecryptingDataSource? = null
+                var listener: TransferListener? = null
+
+                override fun addTransferListener(l: TransferListener) {
+                    listener = l
+                    delegate.addTransferListener(l)
+                }
+
+                override fun open(dataSpec: DataSpec): Long {
+                    val u = dataSpec.uri.toString()
+                    return if (QishuiStreams.isEncrypted(u)) {
+                        QishuiDecryptingDataSource(defaultUpstream).also {
+                            decrypting = it
+                            listener?.let { l -> it.addTransferListener(l) }
+                        }.open(dataSpec)
+                    } else {
+                        delegate.open(dataSpec)
+                    }
+                }
+
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                    (decrypting ?: delegate).read(buffer, offset, length)
+
+                override fun getUri(): Uri? = (decrypting ?: delegate).uri
+
+                override fun close() {
+                    runCatching { decrypting?.close() }
+                    runCatching { delegate.close() }
+                }
+            }
+        }
         val cacheFactory = CacheDataSource.Factory()
             .setCache(MediaCache.get(this))
             .setUpstreamDataSourceFactory(upstream)

@@ -306,6 +306,19 @@ class DownloadsRepository(
                 }
             }
 
+            // 汽水直链下到的是 CENC 密文：落盘前整体解密成明文 M4A（字节长度不变，失败保留 .part）
+            if (com.am.music.playback.QishuiStreams.isEncrypted(url)) {
+                runCatching {
+                    com.am.music.playback.decryptQishuiAudioFile(
+                        part,
+                        com.am.music.playback.QishuiStreams.keyHex(url)!!,
+                    )
+                }.onFailure {
+                    fail(song, quality, "解密失败：${it.message ?: "文件不完整"}，可重试")
+                    return
+                }
+            }
+
             val ext = extensionOf(conn.contentType, url)
             val fileName = "$slug.$ext"
             val target = File(dir(), fileName)

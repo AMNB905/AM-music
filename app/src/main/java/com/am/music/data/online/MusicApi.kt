@@ -9,6 +9,7 @@ import com.am.music.data.model.SongFacts
 import com.am.music.data.model.VideoClip
 import com.am.music.data.model.SongSource
 import com.am.music.data.security.SecuritySession
+import com.am.music.playback.QishuiStreams
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -132,14 +133,20 @@ class MusicApi(
                 )
 
                 // 汽水取流地址由服务端生成并签名（时效 HMAC 拼在 URL 里），App 与 QQ/网易一样只拿 data.url
-                OnlinePlatform.QISHUI -> request(
-                    p("p27"),
-                    mapOf("id" to song.id, "quality" to quality),
-                )
+                OnlinePlatform.QISHUI ->
+                    request(p("p30"), mapOf("id" to song.id, "quality" to quality))
+                        ?: request(p("p27"), mapOf("id" to song.id, "quality" to quality))
             } ?: return@withContext null
             runCatching {
                 val data = JSONObject(body).optJSONObject("data")
-                httpUrl(data?.optString("url").orEmpty())
+                val url = httpUrl(data?.optString("url").orEmpty()) ?: return@runCatching null
+                if (platform == OnlinePlatform.QISHUI && !url.contains("/qs/api/stream")) {
+                    // streaminfo 返回的是加密 CDN 直链：登记密钥，播放/下载由 Qishui 解密链路处理
+                    data?.optString("key")?.takeIf { it.length == 32 }?.let {
+                        QishuiStreams.register(url, it)
+                    }
+                }
+                url
             }.getOrNull()
         }
 
