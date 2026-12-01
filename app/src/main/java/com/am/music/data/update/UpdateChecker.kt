@@ -3,7 +3,6 @@ package com.am.music.data.update
 import android.content.Context
 import com.am.music.BuildConfig
 import com.am.music.data.online.MusicApi
-import com.am.music.data.security.Secrets
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -13,12 +12,13 @@ import org.json.JSONObject
 /**
  * 一次远端版本检查的结果。
  *
- * 现在有两条来源，字段完全兼容：
+ * 更新完全走 GitHub，两条来源字段兼容：
  *
  * - **GitHub Releases（主路线）**：读 `repos/{owner}/{repo}/releases/latest`，
  *   取 `tag_name`、正文里的 `versionCode`、以及那个 `.apk` 资产。资产下载要经过
- *   API（私有仓库匿名拉不到），所以带上 [assetId] 交给 [UpdateInstaller] 走鉴权下载。
- * - **老 version.json（兜底）**：自家域名下一个静态 JSON，GitHub 不通时还能提示更新。
+ *   API，所以带上 [assetId] 交给 [UpdateInstaller] 走鉴权下载。
+ * - **仓库内 latest.json（兜底）**：`releases/latest.json` 随代码提交在仓库 main 分支，
+ *   发版脚本自动同步；API 限流时走 raw 直链仍可读到清单。不再使用自家域名的 version.json。
  *
  * 判断规则不变：
  * - `currentCode < force.belowCode` → **强制更新**（弹窗不可关闭，只有「去更新」一个出口）；
@@ -67,7 +67,7 @@ class UpdateChecker(
      * 20 分钟前的旧答案再喂回去——否则刚发完版，用户点检查更新反而被告知「已是最新」。
      */
     suspend fun load(forceRefresh: Boolean = false): UpdateInfo? = withContext(Dispatchers.IO) {
-        github(forceRefresh) ?: repoManifest() ?: cloud()
+        github(forceRefresh) ?: repoManifest()
     }
 
     fun verdict(info: UpdateInfo, currentCode: Int): UpdateVerdict = when {
@@ -225,14 +225,6 @@ class UpdateChecker(
         return parseManifest(raw, allowGithub = true)
     }
 
-    // ------------------------------------------------------- 老 version.json
-
-    /** 兜底：GitHub 不可达时，仍按自家域名下的 version.json 判断（允许其指向 GitHub 下载，主仓库是公开的）。 */
-    private fun cloud(): UpdateInfo? {
-        val raw = fetchCloud() ?: return null
-        return parseManifest(raw, allowGithub = true)
-    }
-
     private fun parseManifest(raw: String, allowGithub: Boolean): UpdateInfo? {
         return runCatching {
             val root = JSONObject(raw)
@@ -299,12 +291,6 @@ class UpdateChecker(
         } finally {
             connection.disconnect()
         }
-    }
-
-    private fun fetchCloud(): String? {
-        // 带一个时间戳查询串：CDN 会按 URL 缓存静态文件，只发 no-store 请求头它不一定理，
-        // 发版后头几分钟里可能还拿到上一版 version.json（code 比当前还小，看着像没更新）。
-        return fetchJson(baseUrl + Secrets.path("p24") + "?t=" + System.currentTimeMillis())
     }
 
     private companion object {
