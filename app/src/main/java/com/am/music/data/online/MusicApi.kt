@@ -309,6 +309,30 @@ class MusicApi(
     }.getOrDefault(emptyList()).distinctBy { it.key }
 
     /**
+     * 汽水推荐流（刷音乐）：`qs/api/feed?played=id1,id2&session=N`，服务端签名直调
+     * 汽水 `luna/pc/feed/song-tab`，每轮 6 首；无 cursor 翻页——把已拿到的 track id
+     * 作为 played 传回，服务端按此去重换新。
+     *
+     * 推荐流是**连续换新**的数据（每次都不一样），不能走 feedCache 快照口径，
+     * 返回的 tracks 保持服务端顺序、不去重（服务端已按 played 去重）。
+     */
+    suspend fun feedSongs(playedIds: List<String>, session: Int): List<Song> =
+        withContext(Dispatchers.IO) {
+            val params = buildMap {
+                if (playedIds.isNotEmpty()) put("played", playedIds.joinToString(","))
+                put("session", session.toString())
+            }
+            val body = request(p("p31"), params) ?: return@withContext emptyList()
+            runCatching {
+                val data = JSONObject(body).optJSONObject("data") ?: return@runCatching emptyList()
+                val array = data.optJSONArray("tracks") ?: JSONArray()
+                (0 until array.length()).mapNotNull { index ->
+                    parseSong(array.optJSONObject(index), OnlinePlatform.QISHUI)
+                }
+            }.getOrDefault(emptyList())
+        }
+
+    /**
      * 每日推荐：网易云 `sy/netease_daily_songs.php`，QQ `qq/api/daily`（每日30首官方歌单）。
      *
      * QQ 那份是 `{data:{songs:[{id,mid,name,singer,album,albummid,interval}]}}`，

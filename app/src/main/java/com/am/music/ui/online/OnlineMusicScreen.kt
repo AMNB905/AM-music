@@ -79,6 +79,7 @@ fun OnlineMusicScreen(
     container: AppContainer,
     modifier: Modifier = Modifier,
     onRecognize: () -> Unit = {},
+    onQishuiFeed: () -> Unit = {},
     viewModel: OnlineMusicViewModel = viewModel { OnlineMusicViewModel(container) },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -222,6 +223,16 @@ fun OnlineMusicScreen(
 
             if (uiState.query.isBlank()) {
                 item(key = "recognize-entry") { RecognizeEntry(onClick = onRecognize) }
+                // 汽水推荐（刷音乐）：只有汽水音源有这块——QQ/网易的「每日推荐」在汽水侧
+                // 没有对应接口，官方对应形态是竖滑推荐流。入口卡替代空缺位，点进全屏刷音乐页。
+                if (uiState.platform == OnlinePlatform.QISHUI) {
+                    item(key = "qishui-feed-entry") {
+                        Box(Modifier.animateItem(fadeInSpec = tween(220))) {
+                            QishuiFeedEntry(onClick = onQishuiFeed)
+                        }
+                    }
+                }
+
                 // 每日推荐：一行三张封面，**自动轮换 + 可左右滑动**，高度固定；点封面直接起播。
                 // 不提供刷新入口：这份数据每进程只拉一次，之后走本地快照。
                 if (uiState.dailySongs.isNotEmpty()) {

@@ -33,6 +33,12 @@ interface OnlineMusicRepository {
     suspend fun search(keyword: String, platform: OnlinePlatform): List<Song>
 
     /**
+     * 汽水推荐流（刷音乐）：把已拿到的 track id 传回去重换新，每轮 6 首。
+     * 连续换新型数据，不走快照缓存；只有汽水音源实现，其它平台返回空。
+     */
+    suspend fun feedSongs(playedIds: List<String>, session: Int): List<Song>
+
+    /**
      * 发现页一次取齐：热词 + 推荐歌单 + 每日推荐 + 连通性，四路并行。
      *
      * 聚合的意义在「切音源」：以前切一次要触发四个独立请求、四个骨架，
@@ -183,6 +189,9 @@ class RemoteOnlineMusicRepository(
 
     override suspend fun search(keyword: String, platform: OnlinePlatform): List<Song> =
         api.search(keyword, platform)
+
+    override suspend fun feedSongs(playedIds: List<String>, session: Int): List<Song> =
+        api.feedSongs(playedIds, session)
 
     override suspend fun discover(
         platform: OnlinePlatform,

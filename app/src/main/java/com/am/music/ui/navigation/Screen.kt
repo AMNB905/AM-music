@@ -4,6 +4,7 @@ sealed class Screen(val route: String) {
     data object Local : Screen("local")
     data object Playlists : Screen("playlists")
     data object Online : Screen("online")
+    data object QishuiFeed : Screen("qishui-feed")
     data object Ranking : Screen("ranking")
     data object Player : Screen("player")
     data object Queue : Screen("queue")

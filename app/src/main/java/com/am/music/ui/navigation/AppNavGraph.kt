@@ -22,6 +22,7 @@ import com.am.music.AppContainer
 import com.am.music.ui.favorites.FavoritesScreen
 import com.am.music.ui.local.LocalMusicScreen
 import com.am.music.ui.online.OnlineMusicScreen
+import com.am.music.ui.online.QishuiFeedScreen
 import com.am.music.ui.playlists.AddSongsScreen
 import com.am.music.ui.playlists.PlaylistDetailScreen
 import com.am.music.ui.playlists.PlaylistsScreen
@@ -104,6 +105,14 @@ fun AppNavGraph(
             OnlineMusicScreen(
                 container = container,
                 onRecognize = { navController.navigate(Screen.Recognize.route) },
+                onQishuiFeed = { navController.navigate(Screen.QishuiFeed.route) },
+            )
+        }
+        composable(Screen.QishuiFeed.route) {
+            QishuiFeedScreen(
+                container = container,
+                onBack = { navController.popBackStack() },
+                onOpenPlayer = { navController.navigate(Screen.Player.route) },
             )
         }
         composable(Screen.Ranking.route) {
