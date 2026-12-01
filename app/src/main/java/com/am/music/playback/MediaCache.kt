@@ -49,8 +49,8 @@ object MediaCache {
         }
     }
 
-    /** 缓存 key 的唯一拼法，播放链路与判定链路必须一致。 */
-    fun cacheKey(songKey: String, quality: String): String = "$songKey@$quality"
+    /** 缓存 key 的唯一拼法，播放链路与判定链路必须一致。#v2：0.7.18 的解密 bug 曾把密文片段写进缓存，升版一次性作废旧缓存。 */
+    fun cacheKey(songKey: String, quality: String): String = "$songKey@$quality#v2"
 
     /** 离线播放用的占位 Uri（cacheKey 里带 @ 与冒号，编码一次避免被当成路径分隔）。 */
     fun placeholderUri(songKey: String, quality: String): Uri =

@@ -136,7 +136,7 @@ class QishuiSample(
 
 class Segment(val relStart: Int, val len: Int, val isEnc: Boolean, val encOffset: Int)
 
-private class Box(val offset: Long, val size: Long, val header: Int) {
+private class Box(val offset: Long, val size: Long, val header: Int, val declared: Long = size) {
     val dataStart: Long get() = offset + header
     val dataEnd: Long get() = offset + size
 }
@@ -181,7 +181,8 @@ private fun findBox(b: Bytes, boxType: String, start: Long, end: Long): Box? {
         val size = b.u32(pos).toInt()
         if (size < 8) break
         if (b.type(pos + 4) == boxType) {
-            return Box(pos.toLong(), minOf((pos + size).toLong(), b.size).toInt().toLong() - pos, 8)
+            // size 是头里声明的原始长度（可能远超当前缓冲），size 是钳到缓冲内的可见长度
+            return Box(pos.toLong(), minOf((pos + size).toLong(), b.size) - pos, 8, size.toLong())
         }
         pos += size
     }
@@ -264,7 +265,12 @@ fun parseQishuiStructure(head: ByteArray): QishuiStreamStructure {
 
     val mdat = findBox(b, "mdat", 0, b.size) ?: error("mdat box not found")
     val mdatPayloadStart = mdat.dataStart
-    val mdatPayloadLen = mdat.size - 8
+    // mdat 载荷长度用「声明值」而不是钳到缓冲的可见值：流式播放时缓冲只有头部，
+    // mdat 大部分内容还在网上。声明 0 = 一直到文件尾。
+    val mdatPayloadLen = when {
+        mdat.declared <= 8 -> Long.MAX_VALUE / 2
+        else -> mdat.declared - 8
+    }
 
     // senc 记录：flags(4) count(4) 后逐样本 iv[ivSize] +（可选）subsample 列表
     val sencStart = senc.dataStart.toInt()
@@ -278,9 +284,10 @@ fun parseQishuiStructure(head: ByteArray): QishuiStreamStructure {
     val samples = ArrayList<QishuiSample>(sampleSizes.size)
     var readPtr = mdatPayloadStart
     var sencIdx = 0
+    // 样本表必须完整覆盖整个 mdat：流式播放时缓冲只有头部，不能用缓冲长度截断，
+    // 否则后面的样本全走「明文直通」= 落到播放器手里还是密文（歌放到中后段就没声）。
     for (i in sampleSizes.indices) {
         val size = sampleSizes[i]
-        if (readPtr + size > b.size) break
         if (sencIdx < sencCount) {
             if (p + ivSize > sencEnd) break
             val iv = ByteArray(16)
@@ -485,15 +492,15 @@ class QishuiDecryptingDataSource(private val upstreamFactory: DataSource.Factory
                 buf.write(chunk, 0, n)
                 val bytes = buf.toByteArray()
                 if (moovEnd < 0) {
-                    // moov 头一旦可见就能拿到其总长
+                    // 用头里声明的 moov 总长判断（可见长度被钳到缓冲会提前误判完整）
                     if (bytes.size >= 36) {
                         val b = Bytes(bytes)
                         val moov = findBox(b, "moov", 0, b.size)
-                        if (moov != null) moovEnd = moov.dataEnd
+                        if (moov != null) moovEnd = moov.offset + moov.declared
                     }
                 }
-                if (moovEnd in 0..bytes.size.toLong()) {
-                    // moov 已完整落进缓冲（mdat 头紧随其后也已在里面）
+                if (moovEnd in 0..(bytes.size - 8)) {
+                    // moov 已完整落进缓冲，且紧跟的 mdat 头（8 字节）也已在里面
                     parsed = runCatching { parseQishuiStructure(bytes) }.getOrNull()
                     if (parsed != null) break
                 }
