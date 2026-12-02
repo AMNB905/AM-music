@@ -134,10 +134,9 @@ fun OnlineMusicScreen(
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                             )
                         }
-                    }
-
-                    if (uiState.openedPlaylist == null) {
-                        DrawerOpenButton(container)
+                        if (uiState.openedPlaylist == null) {
+                            DrawerOpenButton(container)
+                        }
                     }
 
                     Spacer(Modifier.height(16.dp))

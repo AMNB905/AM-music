@@ -63,6 +63,10 @@ class SettingsRepository(context: Context) {
     private val _playlistNewestFirst = MutableStateFlow(prefs.getBoolean(KEY_PLAYLIST_NEWEST_FIRST, false))
     val playlistNewestFirst: StateFlow<Boolean> = _playlistNewestFirst.asStateFlow()
 
+    /** 我喜欢的「新加入在上 / 在下」：默认在上（旧行为就是按加入时间倒序展示）。 */
+    private val _favoritesNewestFirst = MutableStateFlow(prefs.getBoolean(KEY_FAVORITES_NEWEST_FIRST, true))
+    val favoritesNewestFirst: StateFlow<Boolean> = _favoritesNewestFirst.asStateFlow()
+
     /** 播放服务在建播放器时要同步读一次当前值。 */
     val mixWithOthersValue: Boolean
         get() = _mixWithOthers.value
@@ -112,6 +116,11 @@ class SettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_HIDE_ISLAND, value).apply()
     }
 
+    fun setFavoritesNewestFirst(value: Boolean) {
+        _favoritesNewestFirst.value = value
+        prefs.edit().putBoolean(KEY_FAVORITES_NEWEST_FIRST, value).apply()
+    }
+
     fun setPlaylistNewestFirst(value: Boolean) {
         _playlistNewestFirst.value = value
         prefs.edit().putBoolean(KEY_PLAYLIST_NEWEST_FIRST, value).apply()
@@ -123,6 +132,7 @@ class SettingsRepository(context: Context) {
         const val KEY_MIX = "mix_with_others"
         const val KEY_HIDE_ISLAND = "hide_system_media_island"
         const val KEY_PLAYLIST_NEWEST_FIRST = "playlist_newest_first"
+        const val KEY_FAVORITES_NEWEST_FIRST = "favorites_newest_first"
         const val KEY_ACCENT = "theme_accent"
     }
 }

@@ -19,6 +19,8 @@ import androidx.room.PrimaryKey
 data class FavoriteEntity(
     @PrimaryKey val songId: String,
     val addedAt: Long,
+    /** 自定义排序位：0 = 未排过（按 addedAt 展示）；拖动 / 切换后 1..n 依次落位，可为负（新歌插顶）。 */
+    @ColumnInfo(defaultValue = "0") val position: Long = 0L,
     val platform: String? = null,
     val title: String? = null,
     val artist: String? = null,

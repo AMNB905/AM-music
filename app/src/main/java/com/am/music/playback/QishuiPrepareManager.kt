@@ -37,7 +37,8 @@ class QishuiPrepareManager(context: Context) {
         val stage: String,
     )
 
-    private val dir = File(context.cacheDir, "qishui_play").apply { mkdirs() }
+    // filesDir（持久）：与网易/QQ 的下载、缓存同一待遇，不随系统清缓存消失，离线可听
+    private val dir = File(context.filesDir, "qishui_music").apply { mkdirs() }
 
     private val _states = MutableStateFlow<Map<String, PrepareState>>(emptyMap())
     val states: StateFlow<Map<String, PrepareState>> = _states.asStateFlow()
@@ -101,6 +102,17 @@ class QishuiPrepareManager(context: Context) {
                 _states.value = _states.value - song.key
             }
         }
+
+    /**
+     * 离线首选：这首歌解密好的本地文件在不在。在就把 file:// 的 Song 直接给播放器，
+     * resolve 不再碰网络——断网也能听（与网易/QQ 命中缓存/下载同一待遇）。
+     */
+    fun cachedSong(song: Song): Song? {
+        if (song.platform != OnlinePlatform.QISHUI) return null
+        val file = fileFor(song)
+        if (!file.exists() || file.length() <= 0) return null
+        return songAt(song, file)
+    }
 
     private fun songAt(song: Song, file: File): Song = song.copy(
         uri = Uri.fromFile(file),

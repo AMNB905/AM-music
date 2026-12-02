@@ -2,6 +2,7 @@ package com.am.music.ui.friends
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -28,17 +30,20 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -50,6 +55,9 @@ import com.am.music.AppContainer
 import com.am.music.data.account.AccountException
 import com.am.music.data.account.FriendRequest
 import com.am.music.data.account.UserSummary
+import java.text.Collator
+import java.util.Locale
+import com.am.music.ui.components.AmAlertDialog
 import com.am.music.ui.components.EmptyState
 import com.am.music.ui.components.MotionIconButton
 import com.am.music.ui.components.bottomBarInset
@@ -72,7 +80,9 @@ fun FriendsScreen(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    val friendMeta by container.friendMetaStore.meta.collectAsState()
     var friends by remember { mutableStateOf<List<UserSummary>>(emptyList()) }
+    var metaTarget by remember { mutableStateOf<UserSummary?>(null) }
     var requests by remember { mutableStateOf<List<FriendRequest>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var keyword by remember { mutableStateOf("") }
@@ -270,9 +280,25 @@ fun FriendsScreen(
                     }
                 }
             } else {
-                // 在线的排前面，其次按最后活跃时间倒序
+                // 排序口径：置顶永远最前 → 备注名/昵称按中文拼音 Collator 排
+                // （数字、字母在汉字前面，天然有序）；符号开头的垫底。在线状态只点亮圆点，不改变排序。
+                val collator = Collator.getInstance(Locale.CHINA)
+                fun sortKey(friend: UserSummary): String =
+                    (friendMeta.aliases[friend.id] ?: friend.displayName)
+                fun firstCharBucket(name: String): Int {
+                    val c = name.trim().firstOrNull() ?: return 2
+                    return when {
+                        c.isDigit() -> 0
+                        c.isLetter() -> 0
+                        c.code in 0x4E00..0x9FFF -> 0
+                        else -> 1
+                    }
+                }
+                val pinnedSet = friendMeta.pinned
                 val sorted = friends.sortedWith(
-                    compareByDescending<UserSummary> { it.online }.thenByDescending { it.lastActiveAt },
+                    compareBy<UserSummary> { it.id !in pinnedSet }
+                        .thenBy { firstCharBucket(sortKey(it)) }
+                        .thenComparator { a, b -> collator.compare(sortKey(a), sortKey(b)) },
                 )
                 items(sorted, key = { it.id }) { friend ->
                     UserCard(
@@ -282,6 +308,9 @@ fun FriendsScreen(
                             fadeOutSpec = tween(170, easing = Motion.EmphasizedAccel),
                         ),
                         user = friend,
+                        alias = friendMeta.aliases[friend.id].orEmpty(),
+                        pinned = friend.id in pinnedSet,
+                        onClick = { metaTarget = friend },
                         trailing = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 PresenceDot(online = friend.online)
@@ -299,6 +328,72 @@ fun FriendsScreen(
             }
         }
     }
+
+    // 备注与置顶：点好友行弹出，改动即时生效并驱动列表重排
+    metaTarget?.let { friend ->
+        FriendMetaDialog(
+            friend = friend,
+            store = container.friendMetaStore,
+            onDismiss = { metaTarget = null },
+        )
+    }
+}
+
+/** 备注与置顶弹窗：改显示名 + 置顶开关，保存即回列表看新顺序。 */
+@Composable
+private fun FriendMetaDialog(
+    friend: UserSummary,
+    store: com.am.music.data.account.FriendMetaStore,
+    onDismiss: () -> Unit,
+) {
+    var alias by remember(friend.id) { mutableStateOf(store.aliasOf(friend.id)) }
+    var pinned by remember(friend.id) { mutableStateOf(store.isPinned(friend.id)) }
+
+    AmAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("好友设置") },
+        text = {
+            Column {
+                Text(
+                    text = "@${friend.username}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = alias,
+                    onValueChange = { alias = it },
+                    singleLine = true,
+                    label = { Text("备注名") },
+                    placeholder = { Text("留空则显示昵称") },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(),
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "置顶好友",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = pinned, onCheckedChange = { pinned = it })
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                store.setAlias(friend.id, alias)
+                if (pinned != store.isPinned(friend.id)) store.togglePin(friend.id)
+                onDismiss()
+            }) { Text("保存") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        },
+    )
 }
 
 /** 在线状态点：颜色平滑过渡，别在刷新瞬间硬跳。 */
@@ -344,11 +439,14 @@ private fun SectionTitle(text: String, count: Int? = null) {
     }
 }
 
-/** 好友 / 搜索结果行：卡片化 + 整行按压泛色。 */
+/** 好友 / 搜索结果行：卡片化 + 整行按压泛色；好友行可点开备注/置顶。 */
 @Composable
 private fun UserCard(
     user: UserSummary,
     modifier: Modifier = Modifier,
+    alias: String = "",
+    pinned: Boolean = false,
+    onClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit,
 ) {
     Row(
@@ -357,20 +455,37 @@ private fun UserCard(
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .pressFeedback(scale = 1f, dim = 0.06f)
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MiniAvatar(user.avatar, user.displayName, online = user.online)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                text = user.displayName,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (user.online) FontWeight.SemiBold else FontWeight.Normal,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (pinned) {
+                    Text(
+                        text = "📌",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    text = alias.ifBlank { user.displayName },
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (user.online) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
             Text(
                 text = buildString {
                     append("@").append(user.username)
+                    if (alias.isNotBlank()) append(" · ").append(user.displayName)
                     if (user.statusText.isNotBlank()) append(" · ").append(user.statusEmoji).append(user.statusText)
                 },
                 style = MaterialTheme.typography.labelSmall,

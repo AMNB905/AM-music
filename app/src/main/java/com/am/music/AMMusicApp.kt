@@ -63,6 +63,9 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
     /** 下载：文件落 filesDir，和播放缓存互不影响。 */
     val downloadsRepository = DownloadsRepository(context, database.downloadsDao())
 
+    /** 好友本地元数据：备注 / 置顶（好友页用）。 */
+    val friendMetaStore = com.am.music.data.account.FriendMetaStore(context)
+
     val onlineMusicRepository: OnlineMusicRepository =
         RemoteOnlineMusicRepository(
             settings = settingsRepository,
@@ -75,7 +78,9 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
     /** 封面落盘（filesDir，不随系统清缓存消失）：在线看一次，离线照样有图。 */
     val coverCache = CoverCache(context)
     val lyricAligner = LyricAligner(onlineMusicRepository)
-    val favoritesRepository = FavoritesRepository(database.favoritesDao())
+    val favoritesRepository = FavoritesRepository(database.favoritesDao(), context) {
+        settingsRepository.favoritesNewestFirst.value
+    }
     val playlistRepository = PlaylistRepository(database.playlistDao(), newestFirstProvider = {
         settingsRepository.playlistNewestFirst.value
     })
@@ -90,6 +95,10 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
     init {
         onlineMusicRepository.qishuiFullDecrypt = { song, url, key ->
             qishuiPrepare.resolveFull(song, url, key)
+        }
+        // 离线首选：解密好的本地文件直接给播放器，断网也能听汽水
+        onlineMusicRepository.qishuiCached = { song ->
+            qishuiPrepare.cachedSong(song)
         }
     }
 
@@ -110,8 +119,9 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
     /** 新手引导：看过没 + 设置页「再看一次」的信号。 */
     val onboardingRepository = OnboardingRepository(context)
 
-    /** 定时关闭：到点让播放器走同一条 240ms 渐隐暂停曲线。 */
+    /** 定时关闭：到点让播放器走同一条 240ms 渐隐暂停曲线；另有系统闹钟兜底（见 SleepTimerReceiver）。 */
     val sleepTimer = com.am.music.playback.SleepTimer(
+        context = context,
         onExpire = { playbackManager.pauseForSleepTimer() },
     )
     val cacheRepository = AppCacheRepository(lyricsRepository, imageLoader, feedCache, coverCache)

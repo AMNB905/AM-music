@@ -385,7 +385,16 @@ class AccountManager(
             put("favorites", favoritesJson)
             put("deletedPlaylists", tombArray)
             put("deletedPlaylistSongs", JSONArray())
-            put("deletedFavorites", JSONArray())
+            // 收藏墓碑：本地删过的随推送上云，服务端并集合并时不再把歌复活
+            put("deletedFavorites", JSONArray().apply {
+                for ((songId, deletedAt) in favoritesRepository.deletedFavoritesOnce()) {
+                    put(
+                        JSONObject()
+                            .put("key", songId)
+                            .put("deletedAt", java.time.Instant.ofEpochMilli(deletedAt).toString()),
+                    )
+                }
+            })
         }
     }
 

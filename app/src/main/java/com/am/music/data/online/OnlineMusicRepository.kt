@@ -33,6 +33,9 @@ interface OnlineMusicRepository {
      */
     var qishuiFullDecrypt: (suspend (Song, String, String) -> Song?)?
 
+    /** 汽水离线首选：本地已有解密文件时直接给 file:// 的 Song，resolve 不碰网络。 */
+    var qishuiCached: (Song) -> Song?
+
     suspend fun health(platform: OnlinePlatform): Boolean
 
     suspend fun hotKeywords(platform: OnlinePlatform, forceRefresh: Boolean = false): List<String>
@@ -186,6 +189,8 @@ class RemoteOnlineMusicRepository(
     private val streamCache = ConcurrentHashMap<String, String>()
 
     override var qishuiFullDecrypt: (suspend (Song, String, String) -> Song?)? = null
+
+    override var qishuiCached: (Song) -> Song? = { null }
 
     /** 链接识别结果缓存；没有 context 时为空（例如单测）。 */
     private val scanCache: ClipScanCache? by lazy {
@@ -351,6 +356,10 @@ class RemoteOnlineMusicRepository(
         // 下载过的一律走本地文件：离线首选，也免得白解析一条迟早过期的直链
         downloads?.offlineCopy(song)?.let { return it }
         cachedPlayback(song)?.let { return it }
+        // 汽水整首解密的本地文件：与下载/缓存同一待遇，断网也能听
+        if (song.platform == OnlinePlatform.QISHUI) {
+            qishuiCached(song)?.let { return it }
+        }
         val url = streamUrl(song) ?: return cachedPlayback(song, exactQuality = false)
         // 汽水：起播前整首解密落缓存（弱网不再边下边解）；失败回退流式解密链路
         if (song.platform == OnlinePlatform.QISHUI && com.am.music.playback.QishuiStreams.isEncrypted(url)) {

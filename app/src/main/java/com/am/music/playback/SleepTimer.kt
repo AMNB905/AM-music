@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
  * 剩余时间用秒级 StateFlow 暴露，设置页每一秒刷新一次「还剩 12:30」。
  */
 class SleepTimer(
+    private val context: android.content.Context,
     private val onExpire: () -> Unit,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
@@ -50,6 +51,8 @@ class SleepTimer(
         // 逐次 -1 会让 30 分钟变成 40 分钟；用截止时间戳则醒来一次就把差额补回来。
         job = scope.launch {
             val deadline = SystemClock.elapsedRealtime() + totalMs
+            // 系统闹钟兜底：协程被 Doze / 厂商省电推迟时，闹钟照样能到点叫暂停
+            context.scheduleSleepAlarm(deadline)
             while (true) {
                 val leftMs = deadline - SystemClock.elapsedRealtime()
                 if (leftMs <= 0L) break
@@ -63,6 +66,7 @@ class SleepTimer(
     }
 
     fun cancel() {
+        context.cancelSleepAlarm()
         job?.cancel()
         job = null
         _remainingSeconds.value = 0L
