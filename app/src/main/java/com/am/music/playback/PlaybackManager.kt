@@ -759,6 +759,37 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         }
     }
 
+    /**
+     * 批量插队：按顺序逐个 resolve，依次接到当前曲目后面，不打断播放。
+     * 刷音乐页专用于「正在播队尾时新一批到位」——把它们接上，避免 6 首播完
+     * 绕回第一首（列表循环）。已在队列里的歌直接跳过，不重复插。
+     */
+    fun playNextAll(songs: List<Song>) {
+        if (songs.isEmpty()) return
+        if (vIndex < 0) {
+            playContext(songs, 0)
+            return
+        }
+        scope.launch {
+            var insertV = vIndex + 1          // 虚拟队列插入位置，随插入递增
+            var insertC = controllerIndexOf(vIndex) + 1  // controller 窗口插入位置
+            for (song in songs) {
+                val resolved = resolveOne(song) ?: continue
+                if (virtual.any { it.key == resolved.key }) continue
+                virtual = virtual.toMutableList().apply { add(insertV, resolved) }
+                reindexWindowByKey()
+                val connected = controller ?: break
+                if (insertC >= 0 && insertC <= win.size) {
+                    win.add(insertC, WinItem(insertV, resolved))
+                    runCatching { connected.addMediaItems(insertC, listOf(resolved.toMediaItem(settings.qualityValue))) }
+                    insertC++
+                }
+                insertV++
+            }
+            if (insertV > vIndex + 1) syncState()
+        }
+    }
+
     fun clearQueue() {
         val connected = controller ?: return
         virtual = emptyList()

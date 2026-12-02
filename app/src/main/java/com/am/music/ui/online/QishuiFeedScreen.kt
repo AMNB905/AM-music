@@ -71,12 +71,15 @@ import kotlinx.coroutines.launch
 /**
  * 汽水推荐流（刷音乐）：全屏竖滑，一页一首。
  *
- * 版式对齐汽水「刷音乐」的形态，配色走 AMMusic 自己的暗色语言：
+ * 版式对齐汽水「刷音乐」的形态，观感跟全 App 一套语言：
+ * - 主题色只认 [MaterialTheme]（colorScheme.primary/背景），不再自带一套硬编码配色；
+ *   封面整页铺开时文字用白/灰压在图上（任何主题下都可读），空白兜底用主题背景色；
  * - 背景 = 当前封面放大 1.3 倍 + 高斯模糊 + 自上而下渐暗（API < 31 无模糊，仍有渐暗兜底）；
  * - 中央旋转唱片：播放时 20s/圈匀速转，暂停即停；
- * - 左下歌名 / 歌手 / 专辑；
- * - 右下操作栏：收藏、下一首播、进播放页；
- * - 上滑换歌，下滑回上一首；剩余 ≤3 首自动续载下一轮 6 首，滑不到底。
+ * - 左下歌名 / 歌手 / 专辑；右下操作栏：收藏、下一首播、进播放页；
+ * - 上滑换歌，下滑回上一首；剩余 ≤3 首自动续载下一轮 6 首，滑不到底；
+ * - 正在播队尾时新一批到位会直接接进播放队列（playNextAll），
+ *   坐着不动听完整批也不会绕回第一首。
  */
 @Composable
 fun QishuiFeedScreen(
@@ -112,6 +115,23 @@ fun QishuiFeedScreen(
         }
     }
 
+    // 队尾续队列：正在播的那首是「追加前」的队尾时，把新一批按顺序接上，
+    // 否则 6 首播完播放器会按自己的列表循环绕回第一首
+    var tailKey by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.songs.size) {
+        val s = state.songs
+        if (s.isNotEmpty()) tailKey = s.last().key
+    }
+    LaunchedEffect(Unit) {
+        viewModel.appended.collect { added ->
+            val cur = playback.currentSong ?: return@collect
+            val lastBeforeAppend = state.songs.getOrNull(state.songs.size - added.size - 1)
+            if (cur.key == tailKey || cur.key == lastBeforeAppend?.key) {
+                container.playbackManager.playNextAll(added)
+            }
+        }
+    }
+
     // 收藏状态按歌记忆，进页取一次，本页内切换即时反馈
     val favoriteMap = remember { mutableStateMapOf<String, Boolean>() }
     val currentSong = state.songs.getOrNull(pagerState.settledPage)
@@ -122,13 +142,27 @@ fun QishuiFeedScreen(
         }.getOrDefault(false)
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         when {
-            // 首屏骨架：整页只有一圈进度，第一轮 6 首到位后 pager 顶上
-            state.songs.isEmpty() && !state.initialFailed -> Box(
+            // 首屏骨架：整页一圈进度；自动重连中显示第几次
+            state.songs.isEmpty() && !state.initialFailed -> Column(
                 Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) { CircularProgressIndicator(color = Color.White.copy(alpha = 0.7f), strokeWidth = 2.dp) }
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 2.dp,
+                )
+                if (state.initialRetry > 1) {
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "连接不太稳，自动重试中 ${state.initialRetry}/${QishuiFeedViewModel.INITIAL_ATTEMPTS}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
 
             state.songs.isEmpty() && state.initialFailed -> Column(
                 Modifier.fillMaxSize().padding(horizontal = 32.dp),
@@ -138,23 +172,23 @@ fun QishuiFeedScreen(
                 Icon(
                     imageVector = Icons.Default.GraphicEq,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.4f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(44.dp),
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = "推荐流连不上了，检查网络后再试",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(18.dp))
                 Text(
                     text = "重试",
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.Black,
+                    color = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(20.dp))
-                        .background(Color.White)
+                        .background(MaterialTheme.colorScheme.primary)
                         .clickable { viewModel.refresh() }
                         .padding(horizontal = 28.dp, vertical = 10.dp),
                 )
@@ -192,6 +226,45 @@ fun QishuiFeedScreen(
             }
         }
 
+        // ---------------------------------------------- 底部状态条（浮在 pager 上）
+        if (state.songs.isNotEmpty()) {
+            when {
+                state.loadMoreFailed -> Text(
+                    text = "下一批没接上，点我重试",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 28.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .clickable { viewModel.loadMore() }
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+                state.loading -> Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 28.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        color = Color.White.copy(alpha = 0.85f),
+                        strokeWidth = 1.6.dp,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "正在备好下一批",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                }
+            }
+        }
+
         // ------------------------------------------------------------ 顶栏（浮在 pager 上）
         Row(
             modifier = Modifier
@@ -217,16 +290,24 @@ fun QishuiFeedScreen(
                 color = Color.White,
             )
             Spacer(Modifier.weight(1f))
-            Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = "换一批",
-                tint = Color.White.copy(alpha = 0.9f),
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable { viewModel.refresh() }
-                    .padding(12.dp)
-                    .size(20.dp),
-            )
+            if (state.refreshing) {
+                CircularProgressIndicator(
+                    color = Color.White.copy(alpha = 0.9f),
+                    strokeWidth = 1.6.dp,
+                    modifier = Modifier.size(18.dp),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "换一批",
+                    tint = Color.White.copy(alpha = 0.9f),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { viewModel.refresh() }
+                        .padding(12.dp)
+                        .size(20.dp),
+                )
+            }
         }
     }
 }
@@ -327,7 +408,7 @@ private fun FeedPage(
             FeedAction(
                 icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 label = if (isFavorite) "已收藏" else "收藏",
-                tint = if (isFavorite) Color(0xFFFF5C7A) else Color.White,
+                tint = if (isFavorite) MaterialTheme.colorScheme.primary else Color.White,
                 onClick = onToggleFavorite,
             )
             FeedAction(

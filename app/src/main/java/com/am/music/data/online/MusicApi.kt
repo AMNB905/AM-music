@@ -315,21 +315,25 @@ class MusicApi(
      *
      * 推荐流是**连续换新**的数据（每次都不一样），不能走 feedCache 快照口径，
      * 返回的 tracks 保持服务端顺序、不去重（服务端已按 played 去重）。
+     *
+     * 返回 null = 请求失败（断网/接口异常），调用方据此自动重试；
+     * 返回空列表 = 请求成功但服务端确认没有更多，调用方据此停止续载。
+     * 这两种必须区分：以前一律折算成空列表，失败一次就永远不再续载。
      */
-    suspend fun feedSongs(playedIds: List<String>, session: Int): List<Song> =
+    suspend fun feedSongs(playedIds: List<String>, session: Int): List<Song>? =
         withContext(Dispatchers.IO) {
             val params = buildMap {
                 if (playedIds.isNotEmpty()) put("played", playedIds.joinToString(","))
                 put("session", session.toString())
             }
-            val body = request(p("p31"), params) ?: return@withContext emptyList()
+            val body = request(p("p31"), params) ?: return@withContext null
             runCatching {
-                val data = JSONObject(body).optJSONObject("data") ?: return@runCatching emptyList()
+                val data = JSONObject(body).optJSONObject("data") ?: return@runCatching null
                 val array = data.optJSONArray("tracks") ?: JSONArray()
                 (0 until array.length()).mapNotNull { index ->
                     parseSong(array.optJSONObject(index), OnlinePlatform.QISHUI)
                 }
-            }.getOrDefault(emptyList())
+            }.getOrNull()
         }
 
     /**

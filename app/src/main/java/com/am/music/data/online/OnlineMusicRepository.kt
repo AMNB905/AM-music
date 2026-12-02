@@ -34,9 +34,10 @@ interface OnlineMusicRepository {
 
     /**
      * 汽水推荐流（刷音乐）：把已拿到的 track id 传回去重换新，每轮 6 首。
-     * 连续换新型数据，不走快照缓存；只有汽水音源实现，其它平台返回空。
+     * 连续换新型数据，不走快照缓存；只有汽水音源实现，其它平台返回 null。
+     * null = 请求失败（调用方重试）；空列表 = 服务端确认没有更多。
      */
-    suspend fun feedSongs(playedIds: List<String>, session: Int): List<Song>
+    suspend fun feedSongs(playedIds: List<String>, session: Int): List<Song>?
 
     /**
      * 发现页一次取齐：热词 + 推荐歌单 + 每日推荐 + 连通性，四路并行。
@@ -190,7 +191,7 @@ class RemoteOnlineMusicRepository(
     override suspend fun search(keyword: String, platform: OnlinePlatform): List<Song> =
         api.search(keyword, platform)
 
-    override suspend fun feedSongs(playedIds: List<String>, session: Int): List<Song> =
+    override suspend fun feedSongs(playedIds: List<String>, session: Int): List<Song>? =
         api.feedSongs(playedIds, session)
 
     override suspend fun discover(
