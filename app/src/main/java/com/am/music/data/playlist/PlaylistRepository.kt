@@ -10,7 +10,11 @@ import com.am.music.data.model.Song
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-class PlaylistRepository(private val dao: PlaylistDao) {
+class PlaylistRepository(
+    private val dao: PlaylistDao,
+    /** 「最新在上」开关（来自 SettingsRepository）；true 时新歌插到歌单最前面。 */
+    private val newestFirstProvider: () -> Boolean = { false },
+) {
 
     fun observePlaylists(): Flow<List<PlaylistWithCount>> = dao.observePlaylistsWithCount()
 
@@ -71,13 +75,13 @@ class PlaylistRepository(private val dao: PlaylistDao) {
     suspend fun addSong(playlistId: Long, song: Song) {
         // 已在歌单里就跳过：REPLACE 会把它删掉再插到队尾，把用户排好的顺序打乱
         if (dao.hasSong(playlistId, song.key) > 0) return
-        val position = dao.songCount(playlistId)
+        val position = nextPosition(playlistId)
         dao.addSong(song.toPlaylistSongEntity(playlistId, position))
     }
 
     suspend fun addSong(playlistId: Long, songId: String) {
         if (dao.hasSong(playlistId, songId) > 0) return
-        val position = dao.songCount(playlistId)
+        val position = nextPosition(playlistId)
         dao.addSong(
             PlaylistSongEntity(
                 playlistId = playlistId,
@@ -92,6 +96,11 @@ class PlaylistRepository(private val dao: PlaylistDao) {
 
     suspend fun reorder(playlistId: Long, songIds: List<String>) =
         dao.updatePositions(playlistId, songIds)
+
+    /** 追加位置：普通模式排队尾；「最新在上」模式插到当前最前面（min-1）。 */
+    private suspend fun nextPosition(playlistId: Long): Int =
+        if (newestFirstProvider()) (dao.minPosition(playlistId) ?: 0) - 1
+        else dao.songCount(playlistId)
 
     suspend fun playlistIdsFor(songId: String): List<Long> = dao.playlistIdsFor(songId)
 

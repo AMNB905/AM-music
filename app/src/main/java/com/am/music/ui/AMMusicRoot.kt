@@ -104,6 +104,7 @@ import com.am.music.util.CrashBreadcrumb
 import com.am.music.ui.theme.Motion
 import com.am.music.ui.components.AlbumArt
 import com.am.music.ui.components.AppDrawerContent
+import com.am.music.ui.components.LocalDrawerClose
 import com.am.music.ui.components.LocalDrawerOpen
 import com.am.music.ui.components.FloatingIsland
 import com.am.music.ui.components.FloatingTabBar
@@ -373,6 +374,7 @@ fun AMMusicRoot(container: AppContainer) {
             CompositionLocalProvider(
                 LocalBottomBarInset provides if (showBottomBars) bottomInset else 0.dp,
                 LocalDrawerOpen provides { drawerScope.launch { drawerState.open() } },
+                LocalDrawerClose provides { drawerScope.launch { drawerState.close() } },
             ) {
                 AppNavGraph(
                     navController = navController,

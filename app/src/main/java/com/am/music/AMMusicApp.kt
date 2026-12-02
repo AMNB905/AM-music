@@ -76,10 +76,19 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
     val coverCache = CoverCache(context)
     val lyricAligner = LyricAligner(onlineMusicRepository)
     val favoritesRepository = FavoritesRepository(database.favoritesDao())
-    val playlistRepository = PlaylistRepository(database.playlistDao())
+    val playlistRepository = PlaylistRepository(database.playlistDao(), newestFirstProvider = {
+        settingsRepository.playlistNewestFirst.value
+    })
     val recentlyPlayedRepository = RecentlyPlayedRepository(database.recentSongsDao())
     val searchHistoryRepository = SearchHistoryRepository(context)
     val playbackManager = PlaybackManager(context, settingsRepository)
+
+    /** 汽水推荐流续载：进程级常驻，页面销毁/切 tab 都不影响队尾补料。 */
+    val qishuiFeedController = com.am.music.playback.QishuiFeedController(
+        playbackManager = playbackManager,
+        repository = onlineMusicRepository,
+        scope = appScope,
+    )
 
     /** 账户会话 + 云歌单同步中枢（accounts.xiaorou.top，登录/资料/同步）。 */
     val accountManager = com.am.music.data.account.AccountManager(

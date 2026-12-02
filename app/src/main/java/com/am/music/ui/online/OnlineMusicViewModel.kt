@@ -7,7 +7,6 @@ import com.am.music.data.model.OnlinePlatform
 import com.am.music.data.model.Song
 import com.am.music.data.online.DiscoverFeed
 import com.am.music.data.online.OnlinePlaylist
-import com.am.music.playback.PlaybackState
 import com.am.music.ui.components.PlaybackPending
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -63,70 +62,23 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
     )
     val uiState: StateFlow<OnlineUiState> = _uiState.asStateFlow()
 
-    // ── 汽水推荐流：点入口直接起播进播放页，播到队尾自动续下一批 ──
-    private var feedActive = false
-    private val feedSongs = mutableListOf<Song>()
-    private var feedInFlight = false
+    // ── 汽水推荐流：点入口直接起播进播放页 ──
+    // 续载逻辑在 container.qishuiFeedController（进程级常驻）：
+    // ViewModel 随导航出栈销毁也不丢续载，修复「切 tab / 返回后播完 6 首不再加载」。
 
     init {
         loadDiscover(OnlinePlatform.QQ)
-        viewModelScope.launch {
-            container.playbackManager.state.collect { feedContinuation(it) }
-        }
     }
 
     /**
      * 汽水推荐入口：拉第一批推荐歌 → 整条入队起播 → 回调打开播放页。
-     * 不再有独立的推荐流页面；续载由 [feedContinuation] 在队尾前补齐。
+     * 不再有独立的推荐流页面；续载由进程级 [container.qishuiFeedController] 在队尾前补齐。
      */
     fun startQishuiFeed(onReady: () -> Unit) {
-        if (feedInFlight) return
-        feedInFlight = true
-        viewModelScope.launch {
-            val songs = fetchFeed(emptyList(), 1)
-            feedInFlight = false
-            if (songs.isNullOrEmpty()) {
-                _uiState.update { it.copy(message = "推荐流暂时取不到，检查网络") }
-                return@launch
-            }
-            feedActive = true
-            feedSongs.clear()
-            feedSongs.addAll(songs)
-            container.playbackManager.playContext(songs, 0)
-            onReady()
-        }
-    }
-
-    /** 队列上下文被换掉（用户去播别的歌）就退出推荐续载。 */
-    private fun feedContinuation(state: PlaybackState) {
-        if (!feedActive) return
-        val current = state.currentSong
-        if (current != null && feedSongs.none { it.key == current.key }) {
-            feedActive = false
-            feedSongs.clear()
-            return
-        }
-        val remaining = state.queue.size - state.currentIndex - 1
-        if (remaining > PREFETCH_THRESHOLD || feedInFlight) return
-        feedInFlight = true
-        viewModelScope.launch {
-            val added = fetchFeed(feedSongs.map { it.id }, feedSongs.size / FEED_BATCH + 1)
-            feedInFlight = false
-            if (!added.isNullOrEmpty()) {
-                feedSongs.addAll(added)
-                container.playbackManager.playNextAll(added)
-            }
-        }
-    }
-
-    private suspend fun fetchFeed(played: List<String>, session: Int): List<Song>? {
-        var result: List<Song>? = null
-        repeat(INITIAL_ATTEMPTS) { attempt ->
-            result = runCatching { repository.feedSongs(played, session) }.getOrNull()
-            if (result != null) return@repeat
-            if (attempt < INITIAL_ATTEMPTS - 1) delay(RETRY_DELAY_MS * (attempt + 1))
-        }
-        return result
+        container.qishuiFeedController.start(
+            onError = { msg -> _uiState.update { it.copy(message = msg) } },
+            onReady = onReady,
+        )
     }
 
     fun onQueryChange(value: String) {
@@ -334,8 +286,6 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
     fun playAt(index: Int) {
         val state = _uiState.value
         if (index !in state.songs.indices || state.isResolving) return
-        feedActive = false
-        feedSongs.clear()
         val song = state.songs[index]
         viewModelScope.launch {
             _uiState.update { it.copy(isResolving = true, message = null) }
@@ -452,10 +402,5 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
         /** 每日推荐一次要 30 首，够铺 10 行三列封面。 */
         const val DAILY_LIMIT = 30
 
-        /** 推荐流每轮 6 首；剩余 ≤3 首续下一轮；首屏失败自动重试 3 次。 */
-        const val FEED_BATCH = 6
-        const val PREFETCH_THRESHOLD = 3
-        const val INITIAL_ATTEMPTS = 3
-        const val RETRY_DELAY_MS = 1200L
     }
 }

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -43,33 +45,23 @@ import com.am.music.ui.theme.pressScale
  */
 val LocalDrawerOpen: ProvidableCompositionLocal<() -> Unit> = staticCompositionLocalOf { {} }
 
+/** 关闭侧边栏的回调：抽屉头部的关闭按钮通过它收起抽屉。 */
+val LocalDrawerClose: ProvidableCompositionLocal<() -> Unit> = staticCompositionLocalOf { {} }
+
 /**
- * 五个主 tab 头部左侧的抽屉入口：登录后显示头像小图，未登录显示人形图标。
+ * 四个主 tab 头部左侧的抽屉入口：统一三条杠菜单图标（不随登录态变）。
  * 点一下打开全局侧边栏（账户 / 好友 / 一起听）。
  */
 @Composable
 fun DrawerOpenButton(container: AppContainer, modifier: Modifier = Modifier) {
-    val user by container.accountManager.session.collectAsStateWithLifecycle()
     val openDrawer = LocalDrawerOpen.current
     MotionIconButton(onClick = openDrawer, modifier = modifier.size(44.dp)) {
-        val avatar = user?.avatar.orEmpty()
-        if (user != null && avatar.isNotBlank()) {
-            AsyncImage(
-                model = avatar,
-                contentDescription = "账户",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape),
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Default.Person,
-                contentDescription = "菜单",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp),
-            )
-        }
+        Icon(
+            imageVector = Icons.Default.Menu,
+            contentDescription = "菜单",
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -97,6 +89,30 @@ fun AppDrawerContent(
                 .padding(horizontal = 24.dp),
         ) {
             Spacer(Modifier.height(20.dp))
+
+            // 头部：标题 + 关闭按钮（明确的收起方式，遮罩点击之外再给一条路）
+            val closeDrawer = LocalDrawerClose.current
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "菜单",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f),
+                )
+                MotionIconButton(onClick = closeDrawer, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "关闭",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
 
             AccountDrawerRow(user = user, onClick = { onNavigate(Screen.Account) })
 

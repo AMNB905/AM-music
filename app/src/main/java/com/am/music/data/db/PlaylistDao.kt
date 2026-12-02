@@ -75,6 +75,10 @@ interface PlaylistDao {
     @Query("SELECT COUNT(*) FROM playlist_songs WHERE playlistId = :playlistId")
     suspend fun songCount(playlistId: Long): Int
 
+    /** 「最新在上」模式追加歌曲时插到最前面用；空歌单返回 null。 */
+    @Query("SELECT MIN(position) FROM playlist_songs WHERE playlistId = :playlistId")
+    suspend fun minPosition(playlistId: Long): Int?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addSong(entity: PlaylistSongEntity)
 

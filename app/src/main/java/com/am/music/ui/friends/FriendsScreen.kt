@@ -1,9 +1,11 @@
 package com.am.music.ui.friends
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,12 +17,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,10 +40,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.background
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.animation.core.tween
 import coil.compose.AsyncImage
 import com.am.music.AppContainer
 import com.am.music.data.account.AccountException
@@ -46,14 +54,16 @@ import com.am.music.ui.components.EmptyState
 import com.am.music.ui.components.MotionIconButton
 import com.am.music.ui.components.bottomBarInset
 import com.am.music.ui.components.statusBarTopPadding
+import com.am.music.ui.theme.Motion
+import com.am.music.ui.theme.pressFeedback
 import kotlinx.coroutines.launch
 
 /**
- * 好友管理。
+ * 好友管理（0.7.28 视觉升级）。
  *
- * 三段结构，从上到下：加好友（搜用户名/昵称）、好友申请（待我处理）、好友列表。
- * 好友行右侧永远显示「在线」或「最后上线 X」——这是用户明确要的信息，
- * 也是判断「现在发一起听邀请有没有人接」的唯一依据。
+ * 三段结构不变：加好友（搜用户名/昵称）、好友申请（待我处理）、好友列表。
+ * 升级点：行卡片化 + 按压反馈、分段标题药丸化、在线点亮圈头像、
+ * 列表出入场 / 重排全走 Motion 统一口径（animateItem），在线状态点颜色渐变。
  */
 @Composable
 fun FriendsScreen(
@@ -99,14 +109,24 @@ fun FriendsScreen(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = "${friends.count { it.online }} 人在线 / ${friends.size} 位好友",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PresenceDot(online = friends.any { it.online })
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "${friends.count { it.online }} 在线 / ${friends.size}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
 
-        // 搜索加好友
+        // 搜索加好友：圆角一体框 + 发送按钮
         Row(
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -116,10 +136,12 @@ fun FriendsScreen(
                 onValueChange = { keyword = it },
                 singleLine = true,
                 label = { Text("搜用户名 / 昵称") },
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(),
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
-            TextButton(
+            Button(
                 enabled = keyword.isNotBlank() && !searching,
                 onClick = {
                     scope.launch {
@@ -130,7 +152,14 @@ fun FriendsScreen(
                         searching = false
                     }
                 },
-            ) { Text(if (searching) "…" else "搜索") }
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
 
         message?.let {
@@ -144,35 +173,53 @@ fun FriendsScreen(
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp + bottomBarInset()),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + bottomBarInset()),
         ) {
             if (results.isNotEmpty()) {
-                item(key = "search-header") { SectionTitle("搜索结果") }
+                item(key = "search-header") { SectionTitle("搜索结果", results.size) }
                 items(results, key = { "s-" + it.id }) { user ->
-                    UserRow(
+                    UserCard(
+                        modifier = Modifier.animateItem(
+                            placementSpec = Motion.place(),
+                            fadeInSpec = tween(280, easing = Motion.EmphasizedDecel),
+                            fadeOutSpec = tween(170, easing = Motion.EmphasizedAccel),
+                        ),
                         user = user,
-                        trailing = if (user.friendStatus == "friends") "已是好友" else "加好友",
-                        onTrailing = {
-                            scope.launch {
-                                container.accountManager.requestFriend(user.username)
-                                    .onSuccess { status ->
-                                        message = if (status == "friends") "已成为好友" else "已发送申请"
-                                        reload()
+                        trailing = {
+                            TextButton(
+                                enabled = user.friendStatus != "friends",
+                                onClick = {
+                                    scope.launch {
+                                        container.accountManager.requestFriend(user.username)
+                                            .onSuccess { status ->
+                                                message = if (status == "friends") "已成为好友" else "已发送申请"
+                                                reload()
+                                            }
+                                            .onFailure { message = (it as? AccountException)?.message ?: "发送失败" }
                                     }
-                                    .onFailure { message = (it as? AccountException)?.message ?: "发送失败" }
-                            }
+                                },
+                            ) { Text(if (user.friendStatus == "friends") "已是好友" else "加好友") }
                         },
                     )
                 }
             }
 
             if (requests.isNotEmpty()) {
-                item(key = "req-header") { SectionTitle("好友申请（${requests.size}）") }
+                item(key = "req-header") { SectionTitle("好友申请", requests.size) }
                 items(requests, key = { "r-" + it.fromUid }) { request ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 6.dp),
+                            .animateItem(
+                                placementSpec = Motion.place(),
+                                fadeInSpec = tween(280, easing = Motion.EmphasizedDecel),
+                                fadeOutSpec = tween(170, easing = Motion.EmphasizedAccel),
+                            )
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .pressFeedback(scale = 1f, dim = 0.06f)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         MiniAvatar(request.avatar, request.nickname.ifBlank { request.username })
@@ -185,12 +232,13 @@ fun FriendsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = {
+                        FilledTonalButton(onClick = {
                             scope.launch {
                                 container.accountManager.handleFriend(request.username, accept = true)
                                 reload()
                             }
                         }) { Text("接受") }
+                        Spacer(Modifier.width(4.dp))
                         TextButton(onClick = {
                             scope.launch {
                                 container.accountManager.handleFriend(request.username, accept = false)
@@ -201,14 +249,14 @@ fun FriendsScreen(
                 }
             }
 
-            item(key = "friends-header") { SectionTitle("我的好友") }
+            item(key = "friends-header") { SectionTitle("我的好友", friends.size) }
             if (loading) {
                 item(key = "loading") {
                     Text(
                         text = "加载中…",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                     )
                 }
             } else if (friends.isEmpty()) {
@@ -227,11 +275,25 @@ fun FriendsScreen(
                     compareByDescending<UserSummary> { it.online }.thenByDescending { it.lastActiveAt },
                 )
                 items(sorted, key = { it.id }) { friend ->
-                    UserRow(
+                    UserCard(
+                        modifier = Modifier.animateItem(
+                            placementSpec = Motion.place(),
+                            fadeInSpec = tween(280, easing = Motion.EmphasizedDecel),
+                            fadeOutSpec = tween(170, easing = Motion.EmphasizedAccel),
+                        ),
                         user = friend,
-                        trailing = friend.presenceText,
-                        trailingIsPresence = true,
-                        onTrailing = null,
+                        trailing = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PresenceDot(online = friend.online)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = friend.presenceText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (friend.online) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
                     )
                 }
             }
@@ -239,35 +301,66 @@ fun FriendsScreen(
     }
 }
 
+/** 在线状态点：颜色平滑过渡，别在刷新瞬间硬跳。 */
 @Composable
-private fun SectionTitle(text: String) {
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-        thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.outline,
+private fun PresenceDot(online: Boolean) {
+    val color by animateColorAsState(
+        targetValue = if (online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+        animationSpec = tween(260),
+        label = "presenceDot",
     )
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+    Box(
+        modifier = Modifier
+            .size(7.dp)
+            .clip(CircleShape)
+            .background(color),
     )
 }
 
 @Composable
-private fun UserRow(
-    user: UserSummary,
-    trailing: String,
-    trailingIsPresence: Boolean = false,
-    onTrailing: (() -> Unit)?,
-) {
+private fun SectionTitle(text: String, count: Int? = null) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+        modifier = Modifier.padding(start = 8.dp, top = 14.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MiniAvatar(user.avatar, user.displayName)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        count?.let {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "$it",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .padding(horizontal = 8.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+/** 好友 / 搜索结果行：卡片化 + 整行按压泛色。 */
+@Composable
+private fun UserCard(
+    user: UserSummary,
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .pressFeedback(scale = 1f, dim = 0.06f)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MiniAvatar(user.avatar, user.displayName, online = user.online)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -284,55 +377,45 @@ private fun UserRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (trailingIsPresence) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (user.online) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outline,
-                        ),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = trailing,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (user.online) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            TextButton(onClick = { onTrailing?.invoke() }) { Text(trailing) }
-        }
+        trailing()
     }
 }
 
+/** 头像：在线时外面套一圈主题色亮环，一眼分清谁能立刻约一起听。 */
 @Composable
-private fun MiniAvatar(url: String, name: String) {
-    if (url.isNotBlank()) {
-        AsyncImage(
-            model = url,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape),
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = name.firstOrNull()?.toString() ?: "?",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+private fun MiniAvatar(url: String, name: String, online: Boolean = false) {
+    val ringColor = if (online) MaterialTheme.colorScheme.primary else Color.Transparent
+    Box(
+        modifier = Modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .background(ringColor)
+            .padding(2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (url.isNotBlank()) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape),
             )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = name.firstOrNull()?.toString() ?: "?",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
         }
     }
 }

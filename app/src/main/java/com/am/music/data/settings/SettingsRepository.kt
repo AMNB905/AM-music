@@ -59,6 +59,10 @@ class SettingsRepository(context: Context) {
     private val _mixWithOthers = MutableStateFlow(prefs.getBoolean(KEY_MIX, false))
     val mixWithOthers: StateFlow<Boolean> = _mixWithOthers.asStateFlow()
 
+    /** 歌单排序：true = 最新加入的歌曲排最上面（toggle 时整体按加入时间重排一次）。 */
+    private val _playlistNewestFirst = MutableStateFlow(prefs.getBoolean(KEY_PLAYLIST_NEWEST_FIRST, false))
+    val playlistNewestFirst: StateFlow<Boolean> = _playlistNewestFirst.asStateFlow()
+
     /** 播放服务在建播放器时要同步读一次当前值。 */
     val mixWithOthersValue: Boolean
         get() = _mixWithOthers.value
@@ -108,11 +112,17 @@ class SettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_HIDE_ISLAND, value).apply()
     }
 
+    fun setPlaylistNewestFirst(value: Boolean) {
+        _playlistNewestFirst.value = value
+        prefs.edit().putBoolean(KEY_PLAYLIST_NEWEST_FIRST, value).apply()
+    }
+
     private companion object {
         const val KEY_QUALITY = "audio_quality"
         const val KEY_THEME = "theme_mode"
         const val KEY_MIX = "mix_with_others"
         const val KEY_HIDE_ISLAND = "hide_system_media_island"
+        const val KEY_PLAYLIST_NEWEST_FIRST = "playlist_newest_first"
         const val KEY_ACCENT = "theme_accent"
     }
 }

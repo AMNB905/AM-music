@@ -202,11 +202,22 @@ class AccountApi {
         runCatching { postJson("$ENDPOINT?action=listen-leave", JSONObject().put("code", code), token) }
     }
 
-    suspend fun listenState(token: String, code: String?): ListenRoom? {
+    /** listen-state 的返回：房间（可为 null）+ 发给我的未处理邀请。 */
+    suspend fun listenState(token: String, code: String?): ListenStateSnapshot {
         val url = if (code.isNullOrBlank()) "$ENDPOINT?action=listen-state"
         else "$ENDPOINT?action=listen-state&code=${encode(code)}"
         val json = getJson(url, token)
-        return json.optJSONObject("room")?.let { ListenRoom.fromJson(it) }
+        val invites = buildList {
+            json.optJSONArray("invites")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(ListenInvite.fromJson(it)) }
+                }
+            }
+        }
+        return ListenStateSnapshot(
+            room = json.optJSONObject("room")?.let { ListenRoom.fromJson(it) },
+            invites = invites,
+        )
     }
 
     suspend fun listenPush(token: String, code: String, song: JSONObject?, positionMs: Long, playing: Boolean): ListenRoom =
@@ -222,6 +233,63 @@ class AccountApi {
                 token,
             ).getJSONObject("room"),
         )
+
+    /** 所有人可加歌：追加到房车队尾。 */
+    suspend fun listenAddSong(token: String, code: String, song: JSONObject): ListenRoom =
+        ListenRoom.fromJson(
+            postJson(
+                "$ENDPOINT?action=listen-addsong",
+                JSONObject().put("code", code).put("song", song),
+                token,
+            ).getJSONObject("room"),
+        )
+
+    suspend fun listenRemoveSong(token: String, code: String, index: Int): ListenRoom =
+        ListenRoom.fromJson(
+            postJson(
+                "$ENDPOINT?action=listen-removesong",
+                JSONObject().put("code", code).put("index", index),
+                token,
+            ).getJSONObject("room"),
+        )
+
+    /** 队列拖动排序：songKeys = 全量新顺序（服务端 songKey = "id|source"）。 */
+    suspend fun listenReorder(token: String, code: String, songKeys: List<String>): ListenRoom =
+        ListenRoom.fromJson(
+            postJson(
+                "$ENDPOINT?action=listen-reorder",
+                JSONObject().put("code", code).put("songIds", JSONArray(songKeys)),
+                token,
+            ).getJSONObject("room"),
+        )
+
+    /** 跳到队列第 index 首（任何人可跳）。 */
+    suspend fun listenSkip(token: String, code: String, index: Int): ListenRoom =
+        ListenRoom.fromJson(
+            postJson(
+                "$ENDPOINT?action=listen-skip",
+                JSONObject().put("code", code).put("index", index),
+                token,
+            ).getJSONObject("room"),
+        )
+
+    suspend fun listenInvite(token: String, code: String, username: String) {
+        postJson(
+            "$ENDPOINT?action=listen-invite",
+            JSONObject().put("code", code).put("username", username),
+            token,
+        )
+    }
+
+    /** 处理邀请；accept=true 且房间还在时返回房间（已自动进房）。 */
+    suspend fun listenInviteHandle(token: String, inviteId: String, accept: Boolean): ListenRoom? {
+        val json = postJson(
+            "$ENDPOINT?action=listen-invite-handle",
+            JSONObject().put("inviteId", inviteId).put("accept", accept),
+            token,
+        )
+        return json.optJSONObject("room")?.let { ListenRoom.fromJson(it) }
+    }
 
     suspend fun listenList(token: String): List<ListenRoomBrief> {
         val json = getJson("$ENDPOINT?action=listen-list", token)
@@ -377,7 +445,7 @@ data class FriendRequest(
     val ts: Long,
 )
 
-/** 一起听房间（含成员与当前曲目）。 */
+/** 一起听房间（含成员、队列与当前曲目）。 */
 data class ListenRoom(
     val code: String,
     val name: String,
@@ -385,11 +453,18 @@ data class ListenRoom(
     val hostName: String,
     val members: List<UserSummary>,
     val song: com.am.music.data.model.Song?,
+    val queue: List<com.am.music.data.model.Song>,
+    val queueIndex: Int,
     val positionMs: Long,
     val playing: Boolean,
     val pushedAtMs: Long,
     val revision: Int,
 ) {
+    /** 服务端 songKey（"id|source"）：拖动排序回传用。 */
+    fun queueKeyAt(index: Int): String {
+        val song = queue.getOrNull(index) ?: return ""
+        return song.id + "|" + (song.platform?.key ?: "local")
+    }
     /** 按服务端锚点外推当前播放位置：pushedAtMs 之后每过 1 秒，进度 +1 秒。 */
     fun projectedPositionMs(): Long {
         if (!playing || pushedAtMs <= 0L) return positionMs
@@ -404,19 +479,56 @@ data class ListenRoom(
                     arr.optJSONObject(i)?.let { add(UserSummary.fromJson(it)) }
                 }
             }
+            val queue = buildList {
+                o.optJSONArray("queue")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { CloudLibraryCodec.songFromJson(it) }?.let { add(it) }
+                    }
+                }
+            }
             return ListenRoom(
                 code = o.optString("code"),
                 name = o.optString("name"),
                 hostUid = o.optString("hostUid"),
                 hostName = o.optString("hostName"),
                 members = members,
-                song = o.optJSONObject("song")?.let { CloudLibraryCodec.songFromJson(it) },
+                song = o.optJSONObject("song")?.let { CloudLibraryCodec.songFromJson(it) }
+                    ?: queue.getOrNull(o.optInt("queueIndex")),
+                queue = queue,
+                queueIndex = o.optInt("queueIndex"),
                 positionMs = o.optLong("positionMs"),
                 playing = o.optBoolean("playing"),
                 pushedAtMs = o.optLong("pushedAtMs"),
                 revision = o.optInt("revision"),
             )
         }
+    }
+}
+
+/** listen-state 返回：房间 + 发给我的未处理邀请。 */
+data class ListenStateSnapshot(
+    val room: ListenRoom?,
+    val invites: List<ListenInvite>,
+)
+
+/** 房内成员发来的「一起听」邀请（1 小时有效）。 */
+data class ListenInvite(
+    val id: String,
+    val code: String,
+    val roomName: String,
+    val fromUid: String,
+    val fromName: String,
+    val createdAtMs: Long,
+) {
+    companion object {
+        fun fromJson(o: JSONObject): ListenInvite = ListenInvite(
+            id = o.optString("id"),
+            code = o.optString("code"),
+            roomName = o.optString("roomName"),
+            fromUid = o.optString("fromUid"),
+            fromName = o.optString("fromName"),
+            createdAtMs = o.optLong("createdAtMs"),
+        )
     }
 }
 

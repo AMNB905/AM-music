@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -156,6 +157,14 @@ fun PlaylistDetailScreen(
                 modifier = Modifier.weight(1f),
             )
             if (uiState.songs.isNotEmpty()) {
+                // 「最新在上 / 在下」切换：点亮 = 最新加入的排最上面（toggle 会按加入时间整体重排）
+                MotionIconButton(onClick = { viewModel.toggleNewestFirst() }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                        contentDescription = if (uiState.newestFirst) "最新在上（点击切回加入顺序）" else "加入顺序（点击切换最新在上）",
+                        tint = if (uiState.newestFirst) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                    )
+                }
                 MotionIconButton(onClick = { searching = !searching }) {
                     Icon(
                         imageVector = if (searching) Icons.Default.Close else Icons.Default.Search,

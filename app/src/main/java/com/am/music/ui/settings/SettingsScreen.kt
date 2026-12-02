@@ -63,7 +63,6 @@ import com.am.music.data.settings.AudioQuality
 import com.am.music.data.settings.ThemeMode
 import com.am.music.data.update.UpdateInfo
 import com.am.music.playback.PlaybackNotice
-import com.am.music.ui.components.DrawerOpenButton
 import com.am.music.ui.components.FadingImage
 import com.am.music.ui.components.AmAlertDialog
 import com.am.music.ui.components.Chip
@@ -143,7 +142,6 @@ fun SettingsScreen(
                 .padding(start = 24.dp, end = 16.dp, top = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            DrawerOpenButton(container)
             Text(text = "设置", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
         }
 

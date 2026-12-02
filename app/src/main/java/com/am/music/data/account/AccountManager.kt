@@ -79,6 +79,13 @@ class AccountManager(
     private val _syncState = MutableStateFlow(SyncState(lastSyncAt = prefs.getLong(KEY_LAST_SYNC, 0L)))
     val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
 
+    /**
+     * 当前一起听房间的进程级缓存：进「一起听」页立刻有房可显示，
+     * 不用等第一次 listen-state 网络往返——修掉「返回页面先卡大厅再跳房间」。
+     */
+    private val _listenRoom = MutableStateFlow<ListenRoom?>(null)
+    val listenRoom: StateFlow<ListenRoom?> = _listenRoom.asStateFlow()
+
     val isLoggedIn: Boolean get() = _session.value != null
 
     private fun token(): String? = prefs.getString(KEY_TOKEN, null)
@@ -180,42 +187,62 @@ class AccountManager(
 
     // ── 一起听 ─────────────────────────────────────────────
 
-    suspend fun listenCreate(name: String): Result<ListenRoom> = guarded { api.listenCreate(it, name) }
+    suspend fun listenCreate(name: String): Result<ListenRoom> = guarded {
+        api.listenCreate(it, name).also { room -> _listenRoom.value = room }
+    }
 
-    suspend fun listenJoin(code: String): Result<ListenRoom> = guarded { api.listenJoin(it, code) }
+    suspend fun listenJoin(code: String): Result<ListenRoom> = guarded {
+        api.listenJoin(it, code).also { room -> _listenRoom.value = room }
+    }
 
     suspend fun listenLeave(code: String) {
         val current = token() ?: return
-        withContext(Dispatchers.IO) { api.listenLeave(current, code) }
+        withContext(Dispatchers.IO) {
+            api.listenLeave(current, code)
+            _listenRoom.value = null
+        }
     }
 
-    suspend fun listenState(code: String?): Result<ListenRoom?> = guarded { api.listenState(it, code) }
+    suspend fun listenState(code: String?): Result<ListenStateSnapshot> = guarded {
+        api.listenState(it, code).also { snapshot -> _listenRoom.value = snapshot.room }
+    }
 
     suspend fun listenPush(code: String, song: Song?, positionMs: Long, playing: Boolean): Result<ListenRoom> =
         guarded {
-            api.listenPush(
-                it,
-                code,
-                song?.let { s -> CloudLibraryCodec.playlistSongToJson(
-                    // 复用同一套曲目序列化（歌单曲与推歌字段完全一致）
-                    com.am.music.data.db.PlaylistSongEntity(
-                        playlistId = 0,
-                        songId = s.key,
-                        position = 0,
-                        addedAt = 0,
-                        platform = s.platform?.key,
-                        title = s.title,
-                        artist = s.artist,
-                        album = s.album,
-                        durationMs = s.durationMs,
-                        coverUrl = s.coverUrl,
-                        uri = null,
-                    ),
-                ) },
-                positionMs,
-                playing,
-            )
+            api.listenPush(it, code, song?.let { s -> CloudLibraryCodec.songToJson(s) }, positionMs, playing)
+                .also { room -> _listenRoom.value = room }
         }
+
+    suspend fun listenAddSong(code: String, song: Song): Result<ListenRoom> = guarded {
+        api.listenAddSong(it, code, CloudLibraryCodec.songToJson(song))
+    }
+
+    suspend fun listenRemoveSong(code: String, index: Int): Result<ListenRoom> = guarded {
+        api.listenRemoveSong(it, code, index)
+    }
+
+    suspend fun listenReorder(code: String, songKeys: List<String>): Result<ListenRoom> = guarded {
+        api.listenReorder(it, code, songKeys)
+    }
+
+    suspend fun listenSkip(code: String, index: Int): Result<ListenRoom> = guarded {
+        api.listenSkip(it, code, index)
+    }
+
+    suspend fun listenInvite(code: String, username: String): Result<Unit> = guarded {
+        api.listenInvite(it, code, username)
+    }
+
+    suspend fun listenInviteHandle(inviteId: String, accept: Boolean): Result<ListenRoom?> = guarded {
+        api.listenInviteHandle(it, inviteId, accept)
+    }
+
+    /** 接受了邀请就顺手把进程级房间缓存也翻新。 */
+    suspend fun acceptListenInvite(invite: ListenInvite): Result<ListenRoom?> {
+        val result = listenInviteHandle(invite.id, accept = true)
+        result.onSuccess { room -> if (room != null) _listenRoom.value = room }
+        return result
+    }
 
     suspend fun listenRooms(): Result<List<ListenRoomBrief>> = guarded { api.listenList(it) }
 

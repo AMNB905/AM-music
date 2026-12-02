@@ -14,6 +14,8 @@ data class PlaylistDetailUiState(
     val name: String = "",
     val songs: List<Song> = emptyList(),
     val isLoading: Boolean = true,
+    /** true = 最新加入的排在最上面；false = 普通顺序（早加入在前）。 */
+    val newestFirst: Boolean = false,
 )
 
 class PlaylistDetailViewModel(
@@ -36,6 +38,23 @@ class PlaylistDetailViewModel(
                 // 歌单里同一首只能一行：重复 key 会让列表与拖动重排都崩（key 必须唯一）
                 _uiState.update { it.copy(songs = songs.distinctBy { it.key }, isLoading = false) }
             }
+            container.settingsRepository.playlistNewestFirst.collect { newest ->
+                _uiState.update { it.copy(newestFirst = newest) }
+            }
+        }
+    }
+
+    /**
+     * 「最新在上 / 在下」切换：翻转全局偏好，并按加入时间把现有歌曲整体重排一次落库。
+     * 拖动排序之后仍以 position 为准；再次切换会按 addedAt 重排（会覆盖自定义顺序）。
+     */
+    fun toggleNewestFirst() {
+        viewModelScope.launch {
+            val newest = !container.settingsRepository.playlistNewestFirst.value
+            container.settingsRepository.setPlaylistNewestFirst(newest)
+            val rows = container.playlistRepository.songsOnce(playlistId)
+            val sorted = if (newest) rows.sortedByDescending { it.addedAt } else rows.sortedBy { it.addedAt }
+            container.playlistRepository.reorder(playlistId, sorted.map { it.songId })
         }
     }
 
