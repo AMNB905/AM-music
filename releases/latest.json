@@ -1,10 +1,10 @@
 {
   "latest": {
-    "code": 139,
-    "name": "0.7.26",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.26/AMMusic-0.7.26.apk",
-    "notes": "账户体系补完：云歌单全量同步（私有歌单也能进来，推送不再把公开歌单改成私有）、好友管理页（加好友/申请处理/在线与最后上线时间）、一起听（建房加入、实时对齐进度、跟着听）、账户头像可编辑上传。",
-    "asset": "AMMusic-0.7.26.apk",
+    "code": 140,
+    "name": "0.7.27",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.27/AMMusic-0.7.27.apk",
+    "notes": "主 tab 左上角新增头像按钮，账户、好友、一起听收进侧边栏；设置页只留设置；汽水推荐点进去直接播放；页面文案精简。",
+    "asset": "AMMusic-0.7.27.apk",
     "size": 2969189
   },
   "force": {
