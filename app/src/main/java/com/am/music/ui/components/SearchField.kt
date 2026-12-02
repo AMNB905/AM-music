@@ -20,6 +20,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
@@ -28,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.am.music.ui.theme.Layout
 import com.am.music.ui.theme.pressFeedback
@@ -58,6 +64,18 @@ fun SearchField(
         if (onSearch != null) onSearch() else focusManager.clearFocus()
     }
 
+    // 光标跳位修复：值在内部以 TextFieldValue（带选区/组合区）持有，同步回传。
+    // 以前 value = query 是「onValueChange → 外层状态（在线页还隔着 StateFlow）→ 下一帧传回来」
+    // 的异步往返，中文输入法拼音组合期间组合区会被丢掉，光标就跳到开头/末尾。
+    // 现在组合中的文字永远走内部状态，外层只拿纯文本做逻辑，两边各管各的。
+    var innerValue by remember { mutableStateOf(TextFieldValue(query)) }
+    // 外部值变化（清空、点历史词、换一批等）同步进来；正在组合时不动，等 IME 上屏后再对齐
+    LaunchedEffect(query) {
+        if (query != innerValue.text) {
+            innerValue = TextFieldValue(query)
+        }
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -75,8 +93,11 @@ fun SearchField(
         )
         Spacer(Modifier.width(12.dp))
         BasicTextField(
-            value = query,
-            onValueChange = onQueryChange,
+            value = innerValue,
+            onValueChange = {
+                innerValue = it
+                onQueryChange(it.text)
+            },
             modifier = Modifier
                 .weight(1f)
                 .let { if (focusRequester != null) it.focusRequester(focusRequester) else it },
