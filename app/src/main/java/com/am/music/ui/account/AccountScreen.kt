@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +67,8 @@ fun AccountScreen(
     container: AppContainer,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenFriends: () -> Unit = {},
+    onOpenListen: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val session by container.accountManager.session.collectAsStateWithLifecycle()
@@ -165,6 +168,8 @@ fun AccountScreen(
                 onEditingBioChange = { editingBio = it },
                 message = message,
                 onMessage = { message = it },
+                onOpenFriends = onOpenFriends,
+                onOpenListen = onOpenListen,
             )
         }
 
@@ -266,15 +271,75 @@ private fun ProfileSection(
     onEditingBioChange: (Boolean) -> Unit,
     message: String?,
     onMessage: (String?) -> Unit,
+    onOpenFriends: () -> Unit = {},
+    onOpenListen: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var editDraft by rememberSaveable { mutableStateOf("") }
     var syncingNow by remember { mutableStateOf(false) }
+    var uploadingAvatar by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    // 头像选择：只选图片 → 解码缩到 512px → 压成 jpg（≤2MB）→ multipart 上传
+    val pickAvatar = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            uploadingAvatar = true
+            val bytes: ByteArray? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val bitmap = com.am.music.data.playlist.PlaylistCovers.decode(context, uri, maxPx = 512)
+                        ?: return@runCatching null
+                    val out = java.io.ByteArrayOutputStream()
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, out)
+                    bitmap.recycle()
+                    out.toByteArray()
+                }.getOrNull()
+            }
+            if (bytes == null) {
+                uploadingAvatar = false
+                onMessage("这张图读不出来，换一张试试")
+                return@launch
+            }
+            container.accountManager.uploadAvatar(bytes, "avatar.jpg")
+                .onSuccess { onMessage("头像已更新") }
+                .onFailure { onMessage((it as? AccountException)?.message ?: "头像上传失败，稍后重试") }
+            uploadingAvatar = false
+        }
+    }
 
     Column(Modifier.padding(horizontal = 24.dp)) {
-        // 头像 + 昵称 + 用户名
+        // 头像（点击换）+ 昵称 / 用户名
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AvatarImage(avatarUrl = user.avatar, name = user.displayName, size = 64.dp)
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clickable(enabled = !uploadingAvatar) {
+                        pickAvatar.launch(
+                            androidx.activity.result.PickVisualMediaRequest(
+                                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                            ),
+                        )
+                    },
+            ) {
+                AvatarImage(avatarUrl = user.avatar, name = user.displayName, size = 64.dp)
+                // 右下角相机角标：暗示「这里可以点」
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (uploadingAvatar) "…" else "＋",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                }
+            }
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Text(
@@ -286,6 +351,11 @@ private fun ProfileSection(
                 Text(
                     text = "@${user.username}",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = if (uploadingAvatar) "正在上传头像…" else "点头像更换",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -305,6 +375,13 @@ private fun ProfileSection(
             StatCell("收藏", user.favoritesCount)
             StatCell("歌单", user.playlistsCount)
             StatCell("好友", user.friendsCount)
+        }
+
+        Spacer(Modifier.height(12.dp))
+        // 社交入口：好友管理（在线状态/申请）与一起听（同步听歌）
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.OutlinedButton(onClick = onOpenFriends) { Text("好友管理") }
+            androidx.compose.material3.OutlinedButton(onClick = onOpenListen) { Text("一起听") }
         }
 
         HorizontalDivider(

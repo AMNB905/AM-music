@@ -102,6 +102,146 @@ class AccountApi {
     /** 一次性 GET（同步拉云端歌单明细用；调用方负责在 IO 线程）。 */
     fun getPublic(url: String, token: String): JSONObject = getJson(url, token)
 
+    // ── 头像 / 社交 / 一起听 ───────────────────────────────
+
+    /**
+     * 头像上传（multipart/form-data，字段名 avatar，≤2MB）。
+     * 服务端按魔数判类型，所以这里交给它校验，客户端只负责压到 2MB 以内。
+     */
+    suspend fun uploadAvatar(token: String, bytes: ByteArray, fileName: String): AccountUser {
+        val boundary = "----am" + System.nanoTime()
+        val head = buildString {
+            append("--").append(boundary).append("\r\n")
+            append("Content-Disposition: form-data; name=\"avatar\"; filename=\"").append(fileName).append("\"\r\n")
+            append("Content-Type: ").append(mimeOf(fileName)).append("\r\n\r\n")
+        }.toByteArray(Charsets.UTF_8)
+        val tail = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+        val body = head + bytes + tail
+        val json = request(
+            url = "$ENDPOINT?action=avatar",
+            method = "POST",
+            body = body,
+            token = token,
+            contentType = "multipart/form-data; boundary=$boundary",
+        )
+        return AccountUser.fromJson(json.optJSONObject("user") ?: JSONObject())
+    }
+
+    private fun mimeOf(fileName: String): String = when (fileName.substringAfterLast('.', "jpg").lowercase()) {
+        "png" -> "image/png"
+        "webp" -> "image/webp"
+        else -> "image/jpeg"
+    }
+
+    suspend fun searchUsers(keyword: String): List<UserSummary> =
+        items("$ENDPOINT?action=search-users&keyword=${encode(keyword)}", token = null)
+
+    suspend fun friends(token: String): List<UserSummary> =
+        items("$ENDPOINT?action=friends", token)
+
+    suspend fun friendRequests(token: String): List<FriendRequest> {
+        val json = getJson("$ENDPOINT?action=friend-requests", token)
+        val arr = json.optJSONArray("items") ?: JSONArray()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    FriendRequest(
+                        fromUid = o.optString("fromUid"),
+                        username = o.optString("fromUsername"),
+                        nickname = o.optString("fromNickname"),
+                        avatar = o.optString("fromAvatar"),
+                        ts = o.optLong("ts"),
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 发起好友申请。返回 friendStatus：pending_out / friends；已是好友会抛错由 UI 展示。 */
+    suspend fun friendRequest(token: String, username: String): String =
+        postJson("$ENDPOINT?action=friend-request", JSONObject().put("username", username), token)
+            .optString("friendStatus")
+
+    suspend fun friendHandle(token: String, username: String, accept: Boolean): String =
+        postJson(
+            "$ENDPOINT?action=friend-handle",
+            JSONObject().put("username", username).put("accept", accept),
+            token,
+        ).optString("friendStatus")
+
+    suspend fun friendRemove(token: String, username: String) {
+        postJson("$ENDPOINT?action=friend-remove", JSONObject().put("username", username), token)
+    }
+
+    private fun items(url: String, token: String?): List<UserSummary> {
+        val json = getJson(url, token)
+        val arr = json.optJSONArray("items") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(UserSummary.fromJson(it)) }
+            }
+        }
+    }
+
+    // ── 一起听 ─────────────────────────────────────────────
+
+    suspend fun listenCreate(token: String, name: String): ListenRoom =
+        ListenRoom.fromJson(
+            postJson("$ENDPOINT?action=listen-create", JSONObject().put("name", name), token)
+                .getJSONObject("room"),
+        )
+
+    suspend fun listenJoin(token: String, code: String): ListenRoom =
+        ListenRoom.fromJson(
+            postJson("$ENDPOINT?action=listen-join", JSONObject().put("code", code), token)
+                .getJSONObject("room"),
+        )
+
+    suspend fun listenLeave(token: String, code: String) {
+        runCatching { postJson("$ENDPOINT?action=listen-leave", JSONObject().put("code", code), token) }
+    }
+
+    suspend fun listenState(token: String, code: String?): ListenRoom? {
+        val url = if (code.isNullOrBlank()) "$ENDPOINT?action=listen-state"
+        else "$ENDPOINT?action=listen-state&code=${encode(code)}"
+        val json = getJson(url, token)
+        return json.optJSONObject("room")?.let { ListenRoom.fromJson(it) }
+    }
+
+    suspend fun listenPush(token: String, code: String, song: JSONObject?, positionMs: Long, playing: Boolean): ListenRoom =
+        ListenRoom.fromJson(
+            postJson(
+                "$ENDPOINT?action=listen-push",
+                JSONObject().apply {
+                    put("code", code)
+                    if (song != null) put("song", song)
+                    put("positionMs", positionMs)
+                    put("playing", playing)
+                },
+                token,
+            ).getJSONObject("room"),
+        )
+
+    suspend fun listenList(token: String): List<ListenRoomBrief> {
+        val json = getJson("$ENDPOINT?action=listen-list", token)
+        val arr = json.optJSONArray("items") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    ListenRoomBrief(
+                        code = o.optString("code"),
+                        name = o.optString("name"),
+                        hostName = o.optString("hostName"),
+                        memberCount = o.optInt("memberCount"),
+                        songName = o.optString("songName"),
+                    ),
+                )
+            }
+        }
+    }
+
     // ── HTTP 底座 ───────────────────────────────────────────
 
     private fun getJson(url: String, token: String?): JSONObject =
@@ -110,7 +250,13 @@ class AccountApi {
     private fun postJson(url: String, body: JSONObject, token: String?): JSONObject =
         request(url, method = "POST", body = body.toString().toByteArray(Charsets.UTF_8), token = token)
 
-    private fun request(url: String, method: String, body: ByteArray?, token: String?): JSONObject {
+    private fun request(
+        url: String,
+        method: String,
+        body: ByteArray?,
+        token: String?,
+        contentType: String = "application/json; charset=utf-8",
+    ): JSONObject {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -120,7 +266,7 @@ class AccountApi {
                 if (token != null) setRequestProperty("Authorization", "Bearer $token")
                 if (body != null) {
                     doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("Content-Type", contentType)
                     setRequestProperty("Content-Length", body.size.toString())
                 }
             }
@@ -167,6 +313,120 @@ data class ProfileFields(
     val bio: String? = null,
     val statusEmoji: String? = null,
     val statusText: String? = null,
+)
+
+/** 轻量用户概要（好友 / 搜索结果 / 房间成员共用）。 */
+data class UserSummary(
+    val id: String,
+    val username: String,
+    val nickname: String,
+    val avatar: String,
+    val statusEmoji: String,
+    val statusText: String,
+    val online: Boolean,
+    val lastActiveAt: String,
+    val friendStatus: String,
+) {
+    val displayName: String get() = nickname.ifBlank { username }
+
+    /** 「在线」或「最后上线 X」，好友列表右侧那行字。 */
+    val presenceText: String
+        get() = if (online) "在线" else formatLastSeen(lastActiveAt)
+
+    companion object {
+        fun fromJson(o: JSONObject): UserSummary = UserSummary(
+            id = o.optString("id"),
+            username = o.optString("username"),
+            nickname = o.optString("nickname").ifBlank { o.optString("username") },
+            avatar = o.optString("avatar"),
+            statusEmoji = o.optString("statusEmoji", "🎧"),
+            statusText = o.optString("statusText"),
+            online = o.optBoolean("online"),
+            lastActiveAt = o.optString("lastActiveAt"),
+            friendStatus = o.optString("friendStatus"),
+        )
+    }
+}
+
+/** 服务端 lastActiveAt 是 ISO8601（+00:00），转成「刚刚 / 5 分钟前 / 昨天 / 3 天前」。 */
+fun formatLastSeen(iso: String): String {
+    if (iso.isBlank()) return "从未上线"
+    val ts = runCatching {
+        val normalized = iso.replace(" ", "T").replace(Regex("([+-]\\d{2}:\\d{2})$"), "$1")
+        java.time.OffsetDateTime.parse(normalized).toInstant().toEpochMilli()
+    }.getOrNull() ?: return "从未上线"
+    val diff = System.currentTimeMillis() - ts
+    if (diff < 0) return "刚刚"
+    val minutes = diff / 60_000
+    return when {
+        minutes < 1 -> "刚刚"
+        minutes < 60 -> "${minutes} 分钟前"
+        minutes < 60 * 24 -> "${minutes / 60} 小时前"
+        minutes < 60 * 24 * 2 -> "昨天"
+        minutes < 60 * 24 * 30 -> "${minutes / (60 * 24)} 天前"
+        else -> java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date(ts))
+    }
+}
+
+/** 收到的好友申请。 */
+data class FriendRequest(
+    val fromUid: String,
+    val username: String,
+    val nickname: String,
+    val avatar: String,
+    val ts: Long,
+)
+
+/** 一起听房间（含成员与当前曲目）。 */
+data class ListenRoom(
+    val code: String,
+    val name: String,
+    val hostUid: String,
+    val hostName: String,
+    val members: List<UserSummary>,
+    val song: com.am.music.data.model.Song?,
+    val positionMs: Long,
+    val playing: Boolean,
+    val pushedAtMs: Long,
+    val revision: Int,
+) {
+    /** 按服务端锚点外推当前播放位置：pushedAtMs 之后每过 1 秒，进度 +1 秒。 */
+    fun projectedPositionMs(): Long {
+        if (!playing || pushedAtMs <= 0L) return positionMs
+        return positionMs + (System.currentTimeMillis() - pushedAtMs).coerceAtLeast(0L)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): ListenRoom {
+            val arr = o.optJSONArray("members") ?: JSONArray()
+            val members = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(UserSummary.fromJson(it)) }
+                }
+            }
+            return ListenRoom(
+                code = o.optString("code"),
+                name = o.optString("name"),
+                hostUid = o.optString("hostUid"),
+                hostName = o.optString("hostName"),
+                members = members,
+                song = o.optJSONObject("song")?.let { CloudLibraryCodec.songFromJson(it) },
+                positionMs = o.optLong("positionMs"),
+                playing = o.optBoolean("playing"),
+                pushedAtMs = o.optLong("pushedAtMs"),
+                revision = o.optInt("revision"),
+            )
+        }
+    }
+}
+
+/** 房间列表里的一行。 */
+data class ListenRoomBrief(
+    val code: String,
+    val name: String,
+    val hostName: String,
+    val memberCount: Int,
+    val songName: String,
 )
 
 /** 用户资料（与服务端 `publicUser` 对齐，客户端只留会用到的字段）。 */
@@ -225,13 +485,17 @@ data class AccountUser(
 
 // ── 云库模型 ────────────────────────────────────────────────
 
-/** 云端歌单概要：同步回拉时用来「本地没有的才导入」。 */
+/** 云端歌单（含曲目）。曲目直接来自 sync/library 返回，不看公开状态。 */
 data class CloudPlaylist(
     val id: String,
     val name: String,
     val cover: String,
-    val songCount: Int,
+    val isPublic: Boolean,
+    val createdAt: Long,
     val updatedAt: String,
+    val songCount: Int,
+    /** 原始曲目 JSON（songKey → song），导入时逐条还原。 */
+    val songs: List<JSONObject>,
 )
 
 /** 服务端合并后的云库（客户端只消费歌单与收藏两块）。 */
@@ -247,13 +511,21 @@ data class CloudLibrary(
             val playlists = buildList {
                 for (i in 0 until list.length()) {
                     val p = list.optJSONObject(i) ?: continue
+                    val songArr = p.optJSONArray("songs") ?: JSONArray()
                     add(
                         CloudPlaylist(
                             id = p.optString("id"),
                             name = p.optString("name"),
                             cover = p.optString("cover"),
-                            songCount = (p.optJSONArray("songs")?.length()) ?: 0,
+                            isPublic = p.optBoolean("public"),
+                            createdAt = p.optLong("createdAt"),
                             updatedAt = p.optString("updatedAt"),
+                            songCount = songArr.length(),
+                            songs = buildList {
+                                for (j in 0 until songArr.length()) {
+                                    songArr.optJSONObject(j)?.let { add(it) }
+                                }
+                            },
                         ),
                     )
                 }

@@ -21,6 +21,8 @@ import androidx.navigation.navArgument
 import com.am.music.AppContainer
 import com.am.music.ui.account.AccountScreen
 import com.am.music.ui.favorites.FavoritesScreen
+import com.am.music.ui.friends.FriendsScreen
+import com.am.music.ui.listen.ListenTogetherScreen
 import com.am.music.ui.local.LocalMusicScreen
 import com.am.music.ui.online.OnlineMusicScreen
 import com.am.music.ui.online.QishuiFeedScreen
@@ -134,6 +136,20 @@ fun AppNavGraph(
         }
         composable(Screen.Account.route) {
             AccountScreen(
+                container = container,
+                onBack = { navController.popBackStack() },
+                onOpenFriends = { navController.navigate(Screen.Friends.route) },
+                onOpenListen = { navController.navigate(Screen.ListenTogether.route) },
+            )
+        }
+        composable(Screen.Friends.route) {
+            FriendsScreen(
+                container = container,
+                onBack = { navController.popBackStack() },
+            )
+        }
+        composable(Screen.ListenTogether.route) {
+            ListenTogetherScreen(
                 container = container,
                 onBack = { navController.popBackStack() },
             )

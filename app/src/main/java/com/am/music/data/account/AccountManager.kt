@@ -142,6 +142,83 @@ class AccountManager(
         }
     }
 
+    // ── 头像 ────────────────────────────────────────────────
+
+    /**
+     * 头像上传：把压缩好的 bytes 直接推到服务端（≤2MB，jpg/png/webp），
+     * 成功后把返回的新 URL 存回会话，全 App 立刻用新头像。
+     */
+    suspend fun uploadAvatar(bytes: ByteArray, fileName: String = "avatar.jpg"): Result<AccountUser> {
+        val current = token() ?: return Result.failure(AccountException("未登录"))
+        return withContext(Dispatchers.IO) {
+            runCatching { api.uploadAvatar(current, bytes, fileName) }
+        }.onSuccess { saveUser(it) }
+    }
+
+    // ── 社交 ────────────────────────────────────────────────
+
+    suspend fun friends(): Result<List<UserSummary>> = guarded { api.friends(it) }
+
+    suspend fun friendRequests(): Result<List<FriendRequest>> = guarded { api.friendRequests(it) }
+
+    suspend fun searchUsers(keyword: String): Result<List<UserSummary>> =
+        withContext(Dispatchers.IO) { runCatching { api.searchUsers(keyword) } }
+
+    suspend fun requestFriend(username: String): Result<String> = guarded { api.friendRequest(it, username) }
+
+    suspend fun handleFriend(username: String, accept: Boolean): Result<String> =
+        guarded { api.friendHandle(it, username, accept) }
+
+    suspend fun removeFriend(username: String): Result<Unit> = guarded { api.friendRemove(it, username) }
+
+    /** 统一「取 token → IO 线程 → runCatching」的样板，401 时清会话。 */
+    private suspend fun <T> guarded(block: suspend (String) -> T): Result<T> {
+        val current = token() ?: return Result.failure(AccountException("未登录"))
+        return withContext(Dispatchers.IO) { runCatching { block(current) } }
+            .onFailure { if (it is AccountUnauthorized) clearSession() }
+    }
+
+    // ── 一起听 ─────────────────────────────────────────────
+
+    suspend fun listenCreate(name: String): Result<ListenRoom> = guarded { api.listenCreate(it, name) }
+
+    suspend fun listenJoin(code: String): Result<ListenRoom> = guarded { api.listenJoin(it, code) }
+
+    suspend fun listenLeave(code: String) {
+        val current = token() ?: return
+        withContext(Dispatchers.IO) { api.listenLeave(current, code) }
+    }
+
+    suspend fun listenState(code: String?): Result<ListenRoom?> = guarded { api.listenState(it, code) }
+
+    suspend fun listenPush(code: String, song: Song?, positionMs: Long, playing: Boolean): Result<ListenRoom> =
+        guarded {
+            api.listenPush(
+                it,
+                code,
+                song?.let { s -> CloudLibraryCodec.playlistSongToJson(
+                    // 复用同一套曲目序列化（歌单曲与推歌字段完全一致）
+                    com.am.music.data.db.PlaylistSongEntity(
+                        playlistId = 0,
+                        songId = s.key,
+                        position = 0,
+                        addedAt = 0,
+                        platform = s.platform?.key,
+                        title = s.title,
+                        artist = s.artist,
+                        album = s.album,
+                        durationMs = s.durationMs,
+                        coverUrl = s.coverUrl,
+                        uri = null,
+                    ),
+                ) },
+                positionMs,
+                playing,
+            )
+        }
+
+    suspend fun listenRooms(): Result<List<ListenRoomBrief>> = guarded { api.listenList(it) }
+
     // ── 资料编辑 ────────────────────────────────────────────
 
     suspend fun updateProfile(fields: ProfileFields): Result<AccountUser> {
@@ -225,21 +302,29 @@ class AccountManager(
 
     private suspend fun doSync(token: String) {
         _syncState.value = _syncState.value.copy(syncing = true, lastError = null)
-        val merged = api.sync(token, buildLocalLibraryPayload())
-        val imported = importFromCloud(token, merged)
+        // 先读云端全量（含每个歌单的曲目与 public 标记），再推本地——推送时能把
+        // 云端的公开状态/封面/创建时间原样带回去，避免「本地覆盖把公开歌单改成私有」。
+        val cloud = api.library(token)
+        val merged = api.sync(token, buildLocalLibraryPayload(cloud))
+        val imported = importFromCloud(merged)
         _syncState.value = _syncState.value.copy(syncing = false, lastImported = imported)
     }
 
     /**
      * 本地库 → 服务端 payload。结构与 normalizeLibrary 的白名单对齐。
+     *
+     * [cloud] 是同步前读到的云端库：本地歌单若在云端已有对应（am_<id>），
+     * 就把 public / cover / createdAt 继承过来；否则按新歌单处理。
      */
-    private suspend fun buildLocalLibraryPayload(): JSONObject {
+    private suspend fun buildLocalLibraryPayload(cloud: CloudLibrary): JSONObject {
+        val cloudById = cloud.playlists.associateBy { it.id }
         val playlists = playlistRepository.playlistsOnce()
         val playlistJson = JSONArray()
         val knownNow = mutableMapOf<String, Long>()
         val now = isoNow()
         for (playlist in playlists) {
             val cloudId = CloudLibraryCodec.playlistKey(playlist.id)
+            val existing = cloudById[cloudId]
             val songs = playlistRepository.songsOnce(playlist.id)
             val songArray = JSONArray()
             for (song in songs) songArray.put(CloudLibraryCodec.playlistSongToJson(song))
@@ -247,10 +332,11 @@ class AccountManager(
                 JSONObject().apply {
                     put("id", cloudId)
                     put("name", playlist.name)
-                    put("createdAt", playlist.createdAt)
+                    put("createdAt", existing?.createdAt?.takeIf { it > 0 } ?: playlist.createdAt)
                     put("updatedAt", now)
-                    put("cover", "")
-                    put("public", false)
+                    // 云端已有的公开歌单：保留公开状态与封面，别让本地这一推把它们变私有
+                    put("cover", existing?.cover.orEmpty())
+                    put("public", existing?.isPublic ?: false)
                     put("songs", songArray)
                 },
             )
@@ -279,10 +365,11 @@ class AccountManager(
     /**
      * 云端 → 本地的差量导入。
      *
+     * 曲目直接取自 sync 返回的 playlist.songs（服务端返回完整曲目，与公开状态无关）。
      * 判定「本地没见过」依据 known 映射（推送阶段刚重建，am_* 全在里面）；
      * 墓碑里的跳过。本地还原不了的曲目（其他设备的本地曲）静默丢弃。
      */
-    private suspend fun importFromCloud(token: String, merged: CloudLibrary): Int {
+    private suspend fun importFromCloud(merged: CloudLibrary): Int {
         val known = knownMap()
         val tomb = tombstones().keys
         val localNames = playlistRepository.playlistsOnce().map { it.name }.toMutableSet()
@@ -290,9 +377,10 @@ class AccountManager(
         for (playlist in merged.playlists) {
             if (playlist.id in known) continue
             if (playlist.id in tomb) continue
-            val bundle = fetchCloudPlaylist(token, playlist.id) ?: continue
-            val name = uniqueName(bundle.name.ifBlank { playlist.name }, localNames)
-            val localId = playlistRepository.createWithSongs(name, bundle.songs)
+            val songs = playlist.songs.mapNotNull { CloudLibraryCodec.songFromJson(it) }
+            if (songs.isEmpty() && playlist.name.isBlank()) continue
+            val name = uniqueName(playlist.name, localNames)
+            val localId = playlistRepository.createWithSongs(name, songs)
             localNames.add(name)
             known[playlist.id] = localId
             imported++
@@ -310,23 +398,6 @@ class AccountManager(
         return imported
     }
 
-    private suspend fun fetchCloudPlaylist(token: String, playlistId: String): CloudPlaylistBundle? {
-        val user = _session.value ?: return null
-        return runCatching {
-            val json = api.getPublic(api.playlistSongsUrl(user.username, playlistId), token)
-            val body = json.optJSONObject("playlist") ?: return@runCatching null
-            val songs = buildList {
-                val arr = body.optJSONArray("songs") ?: return@buildList
-                for (i in 0 until arr.length()) {
-                    (arr.optJSONObject(i) ?: continue).let { jsonSong ->
-                        CloudLibraryCodec.songFromJson(jsonSong)?.let { add(it) }
-                    }
-                }
-            }
-            CloudPlaylistBundle(name = body.optString("name"), songs = songs)
-        }.getOrNull()
-    }
-
     /** 同名歌单在墙上分不清：导入时撞名追加「 (2)」「 (3)」。 */
     private fun uniqueName(base: String, existing: MutableSet<String>): String {
         val name = base.trim().ifEmpty { "云端歌单" }
@@ -335,6 +406,4 @@ class AccountManager(
         while ("$name ($index)" in existing) index++
         return "$name ($index)"
     }
-
-    private data class CloudPlaylistBundle(val name: String, val songs: List<Song>)
 }
