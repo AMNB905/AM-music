@@ -2,10 +2,12 @@ package com.am.music.playback
 
 import com.am.music.data.model.Song
 import com.am.music.data.online.OnlineMusicRepository
+import com.am.music.playback.PlaybackNotice
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 汽水推荐流的进程级续载控制器。
@@ -42,22 +44,33 @@ class QishuiFeedController(
         }
     }
 
-    /** 汽水推荐入口：拉第一批 → 整条入队起播 → 回调打开播放页。 */
+    /**
+     * 汽水推荐入口：拉第一批 → 整条入队起播 → 回调打开播放页。
+     *
+     * 取数留在 IO；但 [playbackManager.playContext]（里面有 MediaController 调用）和
+     * [onReady]（页面导航）必须回主线程——0.7.28 把这段整个搬进 IO 协程后，
+     * 跨线程调导航会让导航栈进入未定义状态，表现就是「点完推荐流整个 App 点不动」。
+     */
     fun start(onError: (String) -> Unit, onReady: () -> Unit) {
         if (inFlight) return
         inFlight = true
-        scope.scopeLaunch {
-            val songs = fetch(emptyList(), 1)
-            inFlight = false
-            if (songs.isNullOrEmpty()) {
-                onError("推荐流暂时取不到，检查网络")
-                return@scopeLaunch
+        scope.launch {
+            try {
+                val songs = fetch(emptyList(), 1)
+                if (songs.isNullOrEmpty()) {
+                    withContext(Dispatchers.Main) { onError("推荐流暂时取不到，检查网络") }
+                    return@launch
+                }
+                active = true
+                fed.clear()
+                fed.addAll(songs)
+                withContext(Dispatchers.Main) {
+                    playbackManager.playContext(songs, 0)
+                    onReady()
+                }
+            } finally {
+                inFlight = false
             }
-            active = true
-            fed.clear()
-            fed.addAll(songs)
-            playbackManager.playContext(songs, 0)
-            onReady()
         }
     }
 
@@ -72,17 +85,21 @@ class QishuiFeedController(
         val remaining = state.queue.size - state.currentIndex - 1
         if (remaining > PREFETCH_THRESHOLD || inFlight) return
         inFlight = true
-        scope.scopeLaunch {
-            val added = fetch(fed.map { it.id }, fed.size / FEED_BATCH + 1)
-            inFlight = false
-            if (!added.isNullOrEmpty()) {
-                // 只接真正的新歌：服务端偶发重复时不去重会污染队列去重逻辑
-                val known = fed.map { it.key }.toSet()
-                val fresh = added.filter { it.key !in known }
-                if (fresh.isNotEmpty()) {
-                    fed.addAll(fresh)
-                    playbackManager.playNextAll(fresh)
+        scope.launch {
+            try {
+                val added = fetch(fed.map { it.id }, fed.size / FEED_BATCH + 1)
+                if (!added.isNullOrEmpty()) {
+                    // 只接真正的新歌：服务端偶发重复时不去重会污染队列去重逻辑
+                    val known = fed.map { it.key }.toSet()
+                    val fresh = added.filter { it.key !in known }
+                    if (fresh.isNotEmpty()) {
+                        fed.addAll(fresh)
+                        playbackManager.playNextAll(fresh)
+                        PlaybackNotice.brief("已续载 ${fresh.size} 首推荐")
+                    }
                 }
+            } finally {
+                inFlight = false
             }
         }
     }
@@ -94,9 +111,11 @@ class QishuiFeedController(
 
     private suspend fun fetch(played: List<String>, session: Int): List<Song>? {
         var result: List<Song>? = null
-        repeat(INITIAL_ATTEMPTS) { attempt ->
+        // 注意必须用 for+break：repeat 里的 return@repeat 是「继续下一轮」，
+        // 之前写法在成功后还会再打两次同参请求，被限流返回 null 时会把好结果覆盖掉
+        for (attempt in 0 until INITIAL_ATTEMPTS) {
             result = runCatching { repository.feedSongs(played, session) }.getOrNull()
-            if (result != null) return@repeat
+            if (result != null) break
             if (attempt < INITIAL_ATTEMPTS - 1) delay(RETRY_DELAY_MS * (attempt + 1))
         }
         return result
@@ -112,5 +131,3 @@ class QishuiFeedController(
         const val TICK_MS = 8_000L
     }
 }
-
-private fun CoroutineScope.scopeLaunch(block: suspend () -> Unit): Job = launch { runCatching { block() } }

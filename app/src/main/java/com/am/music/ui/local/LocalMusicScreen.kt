@@ -179,7 +179,6 @@ fun LocalMusicScreen(
                         .padding(start = 24.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DrawerOpenButton(container)
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = "本地",
@@ -288,6 +287,7 @@ fun LocalMusicScreen(
                             },
                         )
                     }
+                    DrawerOpenButton(container)
                 }
             }
 

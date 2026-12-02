@@ -26,6 +26,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
 interface OnlineMusicRepository {
+    /**
+     * 汽水「整首解密再播」的钩子：AppContainer 注入 QishuiPrepareManager。
+     * 入参（歌、加密直链、密钥 hex），返回落好本地明文文件的 Song；null = 回退流式。
+     * 只有汽水实现（RemoteOnlineMusicRepository）会用。
+     */
+    var qishuiFullDecrypt: (suspend (Song, String, String) -> Song?)?
+
     suspend fun health(platform: OnlinePlatform): Boolean
 
     suspend fun hotKeywords(platform: OnlinePlatform, forceRefresh: Boolean = false): List<String>
@@ -177,6 +184,8 @@ class RemoteOnlineMusicRepository(
 
     /** 缓存键带上音质，切档后不会命中旧直链。 */
     private val streamCache = ConcurrentHashMap<String, String>()
+
+    override var qishuiFullDecrypt: (suspend (Song, String, String) -> Song?)? = null
 
     /** 链接识别结果缓存；没有 context 时为空（例如单测）。 */
     private val scanCache: ClipScanCache? by lazy {
@@ -343,6 +352,13 @@ class RemoteOnlineMusicRepository(
         downloads?.offlineCopy(song)?.let { return it }
         cachedPlayback(song)?.let { return it }
         val url = streamUrl(song) ?: return cachedPlayback(song, exactQuality = false)
+        // 汽水：起播前整首解密落缓存（弱网不再边下边解）；失败回退流式解密链路
+        if (song.platform == OnlinePlatform.QISHUI && com.am.music.playback.QishuiStreams.isEncrypted(url)) {
+            val keyHex = com.am.music.playback.QishuiStreams.keyHex(url)
+            if (!keyHex.isNullOrBlank()) {
+                qishuiFullDecrypt?.invoke(song, url, keyHex)?.let { return it }
+            }
+        }
         return song.copy(streamUrl = url, uri = Uri.parse(url))
     }
 

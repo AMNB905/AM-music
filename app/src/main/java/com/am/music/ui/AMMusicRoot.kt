@@ -358,23 +358,25 @@ fun AMMusicRoot(container: AppContainer) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            gesturesEnabled = false,
-            drawerContent = {
-                AppDrawerContent(
-                    container = container,
-                    onNavigate = { screen ->
-                        drawerScope.launch { drawerState.close() }
-                        navController.navigate(screen.route) { launchSingleTop = true }
-                    },
-                )
-            },
+        // CompositionLocal 必须罩住 ModalNavigationDrawer 本身：drawerContent 是在外层
+        // 组合的，罩在内部的话抽屉里读不到 LocalDrawerClose（关闭按钮点了没反应）
+        CompositionLocalProvider(
+            LocalBottomBarInset provides if (showBottomBars) bottomInset else 0.dp,
+            LocalDrawerOpen provides { drawerScope.launch { drawerState.open() } },
+            LocalDrawerClose provides { drawerScope.launch { drawerState.close() } },
         ) {
-            CompositionLocalProvider(
-                LocalBottomBarInset provides if (showBottomBars) bottomInset else 0.dp,
-                LocalDrawerOpen provides { drawerScope.launch { drawerState.open() } },
-                LocalDrawerClose provides { drawerScope.launch { drawerState.close() } },
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = false,
+                drawerContent = {
+                    AppDrawerContent(
+                        container = container,
+                        onNavigate = { screen ->
+                            drawerScope.launch { drawerState.close() }
+                            navController.navigate(screen.route) { launchSingleTop = true }
+                        },
+                    )
+                },
             ) {
                 AppNavGraph(
                     navController = navController,

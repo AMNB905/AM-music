@@ -99,7 +99,6 @@ fun RankingScreen(
                         .padding(start = 24.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    DrawerOpenButton(container)
                     Text(
                         text = "排行榜",
                         style = MaterialTheme.typography.headlineMedium,
@@ -116,6 +115,7 @@ fun RankingScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    DrawerOpenButton(container)
                 }
 
                 HorizontalDivider(

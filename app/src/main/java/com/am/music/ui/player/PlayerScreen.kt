@@ -8,11 +8,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +41,7 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -93,6 +98,8 @@ fun PlayerScreen(
     val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
     // 定时剩余显示在 ⋯ 菜单里：设完不用再退回设置页确认它还在跑
     val sleepRemaining by container.sleepTimer.remainingSeconds.collectAsStateWithLifecycle()
+    // 汽水「整首解密再播」的进度：当前歌正在解密时播放页给出等待卡
+    val prepareStates by container.qishuiPrepare.states.collectAsStateWithLifecycle()
     val song = state.currentSong
 
     var showLyrics by rememberSaveable { mutableStateOf(false) }
@@ -309,6 +316,48 @@ fun PlayerScreen(
             }
 
             PlayerSongMeta(song = song)
+
+            // 汽水音源完整解密的等待卡：进度环 + 一句话进度，解完自动淡出
+            val prepareState = prepareStates[song.key]
+            AnimatedVisibility(
+                visible = prepareState != null,
+                enter = fadeIn(tween(Motion.ENTER, easing = Motion.EmphasizedDecel)) +
+                    expandVertically(tween(Motion.ENTER, easing = Motion.EmphasizedDecel)),
+                exit = fadeOut(tween(Motion.EXIT, easing = Motion.EmphasizedAccel)) +
+                    shrinkVertically(tween(Motion.EXIT, easing = Motion.EmphasizedAccel)),
+            ) {
+                prepareState?.let { p ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            progress = p.progress,
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "汽水音源完整解密中",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "${(p.progress * 100).toInt()}% · ${p.stage}，解完即播",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
 
             Spacer(Modifier.height(20.dp))
 

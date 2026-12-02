@@ -161,7 +161,6 @@ fun PlaylistsScreen(
                     .padding(top = 20.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                DrawerOpenButton(container)
                 Text(
                     text = "歌单",
                     style = MaterialTheme.typography.headlineMedium,
@@ -174,6 +173,7 @@ fun PlaylistsScreen(
                 TextButton(onClick = { showCreateDialog = true }) {
                     Text("新建", style = MaterialTheme.typography.labelLarge)
                 }
+                DrawerOpenButton(container)
             }
         }
 

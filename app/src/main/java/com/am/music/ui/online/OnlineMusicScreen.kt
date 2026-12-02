@@ -105,9 +105,6 @@ fun OnlineMusicScreen(
                             .padding(start = 24.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (uiState.openedPlaylist == null) {
-                            DrawerOpenButton(container)
-                        }
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = if (uiState.openedPlaylist != null) "歌单" else "在线",
@@ -137,6 +134,10 @@ fun OnlineMusicScreen(
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                             )
                         }
+                    }
+
+                    if (uiState.openedPlaylist == null) {
+                        DrawerOpenButton(container)
                     }
 
                     Spacer(Modifier.height(16.dp))
