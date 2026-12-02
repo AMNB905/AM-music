@@ -1,10 +1,10 @@
 {
   "latest": {
-    "code": 135,
-    "name": "0.7.22",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.22/AMMusic-0.7.22.apk",
-    "notes": "更新路线全面切换 GitHub：只读 GitHub Releases 与仓库内清单，不再依赖自家域名 version.json。同签名覆盖安装。",
-    "asset": "AMMusic-0.7.22.apk",
+    "code": 136,
+    "name": "0.7.23",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.23/AMMusic-0.7.23.apk",
+    "notes": "刷音乐页修复：进入即预加载重连、刷完继续续载不再列表循环、观感对齐全局主题。同签名覆盖安装。",
+    "asset": "AMMusic-0.7.23.apk",
     "size": 2920037
   },
   "force": {
