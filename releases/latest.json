@@ -1,10 +1,10 @@
 {
   "latest": {
-    "code": 136,
-    "name": "0.7.23",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.23/AMMusic-0.7.23.apk",
-    "notes": "刷音乐页修复：进入即预加载重连、刷完继续续载不再列表循环、观感对齐全局主题。同签名覆盖安装。",
-    "asset": "AMMusic-0.7.23.apk",
+    "code": 137,
+    "name": "0.7.24",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.24/AMMusic-0.7.24.apk",
+    "notes": "搜索框光标修复：中文拼音输入不再跳光标，全 App 搜索框统一生效。同签名覆盖安装。",
+    "asset": "AMMusic-0.7.24.apk",
     "size": 2920037
   },
   "force": {
