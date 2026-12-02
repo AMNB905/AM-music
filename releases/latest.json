@@ -1,10 +1,10 @@
 {
   "latest": {
-    "code": 141,
-    "name": "0.7.28",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.28/AMMusic-0.7.28.apk",
-    "notes": "侧边栏改三条杠入口并加关闭按钮；歌单新增最新在上/在下切换；好友页视觉升级；一起听重做（邀请好友、全员加歌、队列拖动排序、进度外推同步）；修复汽水推荐流不再续载的问题。",
-    "asset": "AMMusic-0.7.28.apk",
+    "code": 142,
+    "name": "0.7.29",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.29/AMMusic-0.7.29.apk",
+    "notes": "修复点汽水推荐流后 App 点不动、推荐流不自动续载新歌；侧边栏入口挪到行尾、修复关闭按钮；汽水歌曲起播前整首解密再播，弱网不卡顿，播放页有解密进度提示。",
+    "asset": "AMMusic-0.7.29.apk",
     "size": 3001957
   },
   "force": {
