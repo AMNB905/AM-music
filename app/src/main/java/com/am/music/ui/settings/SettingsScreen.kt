@@ -89,8 +89,11 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     /** 歌词缓存不在这里一刀切：进子页面按歌挑，或者勾一批一起删。 */
     onOpenLyricsCache: () -> Unit = {},
+    /** 账户页：登录 / 注册 / 资料 / 云歌单同步。 */
+    onOpenAccount: () -> Unit = {},
 ) {
     val quality by container.settingsRepository.quality.collectAsStateWithLifecycle()
+    val accountUser by container.accountManager.session.collectAsStateWithLifecycle()
     val themeMode by container.settingsRepository.themeMode.collectAsStateWithLifecycle()
     val accentArgb by container.settingsRepository.accentColor.collectAsStateWithLifecycle()
     val mixWithOthers by container.settingsRepository.mixWithOthers.collectAsStateWithLifecycle()
@@ -150,6 +153,30 @@ fun SettingsScreen(
             thickness = 0.5.dp,
             color = MaterialTheme.colorScheme.outline,
         )
+
+        // 账户入口：整组就是一行「点进账户页」的行，摘要显示当前登录身份或「未登录」
+        SettingGroup(title = "账户", summary = accountUser?.displayName ?: "未登录") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pressScale(0.985f)
+                    .clickable { onOpenAccount() }
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (accountUser == null) "登录 / 注册，歌单与收藏同步到云端" else "资料与云歌单同步",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "›",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
 
         SettingGroup(title = "播放", summary = quality.label) {
             Row(

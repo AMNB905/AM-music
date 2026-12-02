@@ -15,6 +15,10 @@ interface FavoritesDao {
     @Query("SELECT * FROM favorites ORDER BY addedAt DESC")
     fun observeAll(): Flow<List<FavoriteEntity>>
 
+    /** 云同步用的一次性全量（不建立观察）。 */
+    @Query("SELECT * FROM favorites ORDER BY addedAt DESC")
+    suspend fun allFavoritesOnce(): List<FavoriteEntity>
+
     @Query("SELECT EXISTS(SELECT 1 FROM favorites WHERE songId = :songId)")
     suspend fun isFavorite(songId: String): Boolean
 

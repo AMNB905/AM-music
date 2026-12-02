@@ -82,6 +82,10 @@ class PlaylistsViewModel(private val container: AppContainer) : ViewModel() {
     fun delete(playlistId: Long) {
         val coverPath = _uiState.value.playlists.firstOrNull { it.id == playlistId }?.coverPath
         viewModelScope.launch {
+            // 这个歌单曾同步到云端：删之前记墓碑，下次同步带给服务端，防止并集复活
+            container.accountManager.cloudIdFor(playlistId)?.let { cloudId ->
+                container.accountManager.recordCloudPlaylistDeletion(cloudId)
+            }
             container.playlistRepository.delete(playlistId)
             withContext(Dispatchers.IO) { PlaylistCovers.remove(coverPath) }
         }

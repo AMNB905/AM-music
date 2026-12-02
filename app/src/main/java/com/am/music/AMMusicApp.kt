@@ -81,6 +81,14 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
     val searchHistoryRepository = SearchHistoryRepository(context)
     val playbackManager = PlaybackManager(context, settingsRepository)
 
+    /** 账户会话 + 云歌单同步中枢（accounts.xiaorou.top，登录/资料/同步）。 */
+    val accountManager = com.am.music.data.account.AccountManager(
+        context = context.applicationContext,
+        appScope = appScope,
+        playlistRepository = playlistRepository,
+        favoritesRepository = favoritesRepository,
+    )
+
     /** 新手引导：看过没 + 设置页「再看一次」的信号。 */
     val onboardingRepository = OnboardingRepository(context)
 
@@ -130,6 +138,9 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
 
         // 上次运行留下的失效记录先清掉，本地页不该出现点了没反应的幽灵行
         appScope.launch { runCatching { downloadsRepository.prune() } }
+
+        // 账户启动校验：token 有效就心跳续期并后台同步一次；过期静默退回未登录
+        accountManager.validateAndSyncOnStart()
 
         // 音频缓存从 cacheDir 搬到 filesDir 之后，旧目录里那份既读不到也占着空间，一次性收掉。
         // 只在启动时做一次：SimpleCache 还没碰过旧目录，删它是安全的。

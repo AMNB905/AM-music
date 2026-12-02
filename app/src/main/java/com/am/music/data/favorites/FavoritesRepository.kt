@@ -41,4 +41,12 @@ class FavoritesRepository(private val dao: FavoritesDao) {
             true
         }
     }
+
+    // ── 云同步专用（见 AccountManager）─────────────────────
+
+    /** 一次性全量：同步推送时序列化用。 */
+    suspend fun allFavorites(): List<FavoriteEntity> = dao.allFavoritesOnce()
+
+    /** 云端拉回来的收藏直接落库（绕过 toggle 的「存在即删除」语义）。 */
+    suspend fun addFavorite(entity: FavoriteEntity) = dao.add(entity)
 }

@@ -1,0 +1,381 @@
+package com.am.music.data.account
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * 账户服务客户端（accounts.xiaorou.top）。
+ *
+ * 服务端是 AMBFQ Accounts 的 Node 改写版，接口形制与 PHP 原版逐字段对齐
+ * （`api.php?action=…`，除注册/登录外都带 `Authorization: Bearer <token>`）。
+ * 这里只做「HTTP + JSON」两件事，不碰存储与会话状态——那些归 [AccountManager]。
+ *
+ * 网络口径与 MusicApi 一致：HttpURLConnection + org.json，全部跑在 IO 线程。
+ * 这个服务是公开的账户服务，不含任何需要隐藏的密钥，地址直接写常量即可
+ * （区别于音乐后端那套 Secrets 混淆——那边藏的是带配额的签名密钥）。
+ */
+class AccountApi {
+
+    companion object {
+        private const val ENDPOINT = "https://accounts.xiaorou.top/api.php"
+        private const val TIMEOUT_MS = 15_000
+
+        /** 用户名规则与服务端一致：3-32 位字母/数字/下划线。 */
+        val USERNAME_REGEX = Regex("^[A-Za-z0-9_]{3,32}$")
+
+        fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+    }
+
+    /** 登录态：token + 用户资料（来自 register/login/me 的 `user` 字段）。 */
+    data class Session(val token: String, val user: AccountUser)
+
+    /** 同步结果：服务端合并后的完整云库。 */
+    data class SyncResult(val library: CloudLibrary)
+
+    // ── 认证 ────────────────────────────────────────────────
+
+    suspend fun register(username: String, password: String): Session =
+        authAction("register", username, password)
+
+    suspend fun login(username: String, password: String): Session =
+        authAction("login", username, password)
+
+    private suspend fun authAction(action: String, username: String, password: String): Session {
+        val body = JSONObject().put("username", username).put("password", password)
+        val json = postJson("$ENDPOINT?action=$action", body, token = null)
+        if (!json.has("token")) throw AccountException(json.messageOrNull ?: "服务端没有返回会话")
+        return Session(
+            token = json.getString("token"),
+            user = AccountUser.fromJson(json.optJSONObject("user") ?: JSONObject()),
+        )
+    }
+
+    /** 校验 token 并刷新资料；401 时抛 [AccountUnauthorized]，由上层清会话。 */
+    suspend fun me(token: String): AccountUser {
+        val json = getJson("$ENDPOINT?action=me", token)
+        return AccountUser.fromJson(json.optJSONObject("user") ?: JSONObject())
+    }
+
+    suspend fun heartbeat(token: String) {
+        getJson("$ENDPOINT?action=heartbeat", token)
+    }
+
+    suspend fun logout(token: String) {
+        runCatching { getJson("$ENDPOINT?action=logout", token) }
+    }
+
+    /** 资料更新：只提交调用方给过的字段，其余一律不带（服务端按字段覆盖）。 */
+    suspend fun updateProfile(token: String, fields: ProfileFields): AccountUser {
+        val body = JSONObject()
+        fields.nickname?.let { body.put("nickname", it) }
+        fields.bio?.let { body.put("bio", it) }
+        fields.statusEmoji?.let { body.put("statusEmoji", it) }
+        fields.statusText?.let { body.put("statusText", it) }
+        val json = postJson("$ENDPOINT?action=profile", body, token)
+        return AccountUser.fromJson(json.optJSONObject("user") ?: JSONObject())
+    }
+
+    /**
+     * 云库同步：把本地序列化好的 library JSON 交给服务端合并，拿回合并结果。
+     *
+     * `libraryPayload` 由 [CloudLibraryCodec.toServerJson] 产出，服务端会与云端
+     * 现有内容按 songKey（source:id）做并集合并，删除过的歌单靠墓碑过滤。
+     */
+    suspend fun sync(token: String, libraryPayload: JSONObject): CloudLibrary {
+        val body = JSONObject().put("library", libraryPayload)
+        val json = postJson("$ENDPOINT?action=sync", body, token)
+        return CloudLibrary.fromJson(json.optJSONObject("library") ?: JSONObject())
+    }
+
+    suspend fun library(token: String): CloudLibrary {
+        val json = getJson("$ENDPOINT?action=library", token)
+        return CloudLibrary.fromJson(json.optJSONObject("library") ?: JSONObject())
+    }
+
+    /** 公开歌单完整曲目（拉自己的私有歌单也走这条，服务端对本人放行）。 */
+    fun playlistSongsUrl(username: String, playlistId: String): String =
+        "$ENDPOINT?action=public-playlist-songs&username=${encode(username)}&playlistId=${encode(playlistId)}"
+
+    /** 一次性 GET（同步拉云端歌单明细用；调用方负责在 IO 线程）。 */
+    fun getPublic(url: String, token: String): JSONObject = getJson(url, token)
+
+    // ── HTTP 底座 ───────────────────────────────────────────
+
+    private fun getJson(url: String, token: String?): JSONObject =
+        request(url, method = "GET", body = null, token = token)
+
+    private fun postJson(url: String, body: JSONObject, token: String?): JSONObject =
+        request(url, method = "POST", body = body.toString().toByteArray(Charsets.UTF_8), token = token)
+
+    private fun request(url: String, method: String, body: ByteArray?, token: String?): JSONObject {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS
+                if (token != null) setRequestProperty("Authorization", "Bearer $token")
+                if (body != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("Content-Length", body.size.toString())
+                }
+            }
+            if (body != null) conn.outputStream.use { it.write(body) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.use { it.readBytes().toString(Charsets.UTF_8) }.orEmpty()
+            if (code == 401) throw AccountUnauthorized(jsonMessageOrNull(text) ?: "登录已过期，请重新登录")
+            if (code !in 200..299) {
+                throw AccountException(jsonMessageOrNull(text) ?: "服务异常（$code）")
+            }
+            JSONObject(text)
+        } catch (e: AccountException) {
+            throw e
+        } catch (e: Exception) {
+            throw AccountException("网络不通（${e.javaClass.simpleName}），检查网络后重试", e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun jsonMessageOrNull(text: String): String? = runCatching {
+        JSONObject(text).messageOrNull
+    }.getOrNull()
+
+    // ── 编解码小件 ─────────────────────────────────────────
+
+    private val JSONObject.messageOrNull: String?
+        get() = optString("message").takeIf { it.isNotBlank() }
+}
+
+/** 带业务语义的失败：`message` 已经是给人读的中文（服务端原文或本地兜底文案）。 */
+open class AccountException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** token 失效（401）：上层要清掉本地会话回到未登录。 */
+class AccountUnauthorized(message: String) : AccountException(message)
+
+/**
+ * 资料编辑的「增量」：null = 这个字段这次不动。
+ * 服务端 profile 是逐字段覆盖，只有调用方给过的字段才允许进 body。
+ */
+data class ProfileFields(
+    val nickname: String? = null,
+    val bio: String? = null,
+    val statusEmoji: String? = null,
+    val statusText: String? = null,
+)
+
+/** 用户资料（与服务端 `publicUser` 对齐，客户端只留会用到的字段）。 */
+data class AccountUser(
+    val id: String,
+    val username: String,
+    val nickname: String,
+    val avatar: String,
+    val bio: String,
+    val statusEmoji: String,
+    val statusText: String,
+    val banner: String,
+    val wallpaper: String,
+    val createdAt: String,
+    val favoritesCount: Int,
+    val playlistsCount: Int,
+    val friendsCount: Int,
+    val likesCount: Int,
+) {
+    val displayName: String get() = nickname.ifBlank { username }
+
+    companion object {
+        fun fromJson(json: JSONObject): AccountUser = AccountUser(
+            id = json.optString("id"),
+            username = json.optString("username"),
+            nickname = json.optString("nickname").ifBlank { json.optString("username") },
+            avatar = json.optString("avatar"),
+            bio = json.optString("bio"),
+            statusEmoji = json.optString("statusEmoji", "🎧"),
+            statusText = json.optString("statusText"),
+            banner = json.optString("banner"),
+            wallpaper = json.optString("wallpaper"),
+            createdAt = json.optString("createdAt"),
+            favoritesCount = json.optJSONObject("stats")?.optInt("favorites") ?: 0,
+            playlistsCount = json.optJSONObject("stats")?.optInt("playlists") ?: 0,
+            friendsCount = json.optJSONObject("social")?.optInt("friendsCount") ?: 0,
+            likesCount = json.optJSONObject("social")?.optInt("likes") ?: 0,
+        )
+    }
+
+    fun toJson(): String = JSONObject().apply {
+        put("id", id)
+        put("username", username)
+        put("nickname", nickname)
+        put("avatar", avatar)
+        put("bio", bio)
+        put("statusEmoji", statusEmoji)
+        put("statusText", statusText)
+        put("banner", banner)
+        put("wallpaper", wallpaper)
+        put("createdAt", createdAt)
+        put("stats", JSONObject().put("favorites", favoritesCount).put("playlists", playlistsCount))
+        put("social", JSONObject().put("friendsCount", friendsCount).put("likes", likesCount))
+    }.toString()
+}
+
+// ── 云库模型 ────────────────────────────────────────────────
+
+/** 云端歌单概要：同步回拉时用来「本地没有的才导入」。 */
+data class CloudPlaylist(
+    val id: String,
+    val name: String,
+    val cover: String,
+    val songCount: Int,
+    val updatedAt: String,
+)
+
+/** 服务端合并后的云库（客户端只消费歌单与收藏两块）。 */
+data class CloudLibrary(
+    val playlists: List<CloudPlaylist>,
+    val favoriteCount: Int,
+    /** 收藏原始 JSON（songKey → song），差量导入时逐条还原。 */
+    val favoriteSongs: List<JSONObject>,
+) {
+    companion object {
+        fun fromJson(json: JSONObject): CloudLibrary {
+            val list = json.optJSONArray("playlists") ?: JSONArray()
+            val playlists = buildList {
+                for (i in 0 until list.length()) {
+                    val p = list.optJSONObject(i) ?: continue
+                    add(
+                        CloudPlaylist(
+                            id = p.optString("id"),
+                            name = p.optString("name"),
+                            cover = p.optString("cover"),
+                            songCount = (p.optJSONArray("songs")?.length()) ?: 0,
+                            updatedAt = p.optString("updatedAt"),
+                        ),
+                    )
+                }
+            }
+            val favList = json.optJSONArray("favorites") ?: JSONArray()
+            return CloudLibrary(
+                playlists = playlists,
+                favoriteCount = favList.length(),
+                favoriteSongs = buildList {
+                    for (i in 0 until favList.length()) {
+                        favList.optJSONObject(i)?.let { add(it) }
+                    }
+                },
+            )
+        }
+    }
+}
+
+/**
+ * 本地库 ↔ 服务端云库的序列化。
+ *
+ * 服务端 songKey = `source:id`，与 App 的 `Song.key`（平台:id）天然同构：
+ * - 在线曲 source 直接用 platform.key（qq / netease / qishui）；
+ * - 本地曲统一用 `local` 前缀——服务端按字符串合并，不会和在线曲撞车，
+ *   拉回来时 `local` 还原成本地曲（还原不出来就丢弃，不产生幽灵行）。
+ * - 时长口径：服务端存秒，App 存毫秒，出入都换算。
+ */
+object CloudLibraryCodec {
+
+    private const val LOCAL_SOURCE = "local"
+    private const val AM_PREFIX = "am_"
+
+    /** 本地歌单 → 云端 id 前缀，稳态映射：am_<roomId>，换设备也能对上同一份。 */
+    fun playlistKey(localId: Long): String = "$AM_PREFIX$localId"
+
+    fun isOwnedPlaylist(cloudId: String): Boolean = cloudId.startsWith(AM_PREFIX)
+
+    /** songKey 反解：`source:id` → 平台 key / 本地标记。 */
+    private fun sourceOf(song: JSONObject): String =
+        song.optString("source").takeIf { it.isNotBlank() } ?: "qq"
+
+    /** App 曲目 → 服务端 song JSON。 */
+    fun songToJson(song: com.am.music.data.model.Song): JSONObject = JSONObject().apply {
+        put("v", 1)
+        put("id", song.id)
+        put("name", song.title)
+        put("artist", song.artist)
+        put("album", song.album)
+        put("duration", (song.durationMs / 1000L).toInt())
+        put("size", 0)
+        put("bitrate", 0)
+        put("cover", song.coverUrl ?: "")
+        put("link", "")
+        put("url", "")
+        put("is_vip", false)
+        put("is_invalid", false)
+        put("source", song.platform?.key ?: LOCAL_SOURCE)
+    }
+
+    /** 收藏行（Room 实体）→ 服务端 song JSON；platform 为空的行按本地曲处理。 */
+    fun favoriteToJson(entity: com.am.music.data.db.FavoriteEntity): JSONObject = JSONObject().apply {
+        put("v", 1)
+        put("id", entity.songId.substringAfter(':', missingDelimiterValue = entity.songId))
+        put("name", entity.title ?: "未命名歌曲")
+        put("artist", entity.artist ?: "未知艺术家")
+        put("album", entity.album ?: "")
+        put("duration", ((entity.durationMs) / 1000L).toInt())
+        put("size", 0)
+        put("bitrate", 0)
+        put("cover", entity.coverUrl ?: "")
+        put("link", "")
+        put("url", "")
+        put("is_vip", false)
+        put("is_invalid", false)
+        put("source", entity.platform ?: LOCAL_SOURCE)
+    }
+
+    /** 歌单里的曲目行 → 服务端 song JSON。 */
+    fun playlistSongToJson(entity: com.am.music.data.db.PlaylistSongEntity): JSONObject = JSONObject().apply {
+        put("v", 1)
+        put("id", entity.songId.substringAfter(':', missingDelimiterValue = entity.songId))
+        put("name", entity.title ?: "未命名歌曲")
+        put("artist", entity.artist ?: "未知艺术家")
+        put("album", entity.album ?: "")
+        put("duration", ((entity.durationMs) / 1000L).toInt())
+        put("size", 0)
+        put("bitrate", 0)
+        put("cover", entity.coverUrl ?: "")
+        put("link", "")
+        put("url", "")
+        put("is_vip", false)
+        put("is_invalid", false)
+        put("source", entity.platform ?: LOCAL_SOURCE)
+    }
+
+    /** 服务端 song JSON → App 曲目；还原不了的（陌生 source、空 id）返回 null。 */
+    fun songFromJson(song: JSONObject): com.am.music.data.model.Song? {
+        val source = sourceOf(song)
+        val id = song.optString("id")
+        if (id.isBlank()) return null
+        val platform = com.am.music.data.model.OnlinePlatform.fromKey(source)
+        val title = song.optString("name").ifBlank { "未命名歌曲" }
+        val artist = song.optString("artist").ifBlank { "未知艺术家" }
+        val cover = song.optString("cover").takeIf { it.isNotBlank() }
+        val durationSec = song.optLong("duration")
+        return if (platform != null) {
+            com.am.music.data.model.Song(
+                id = id,
+                title = title,
+                artist = artist,
+                album = song.optString("album"),
+                durationMs = durationSec * 1000L,
+                uri = android.net.Uri.EMPTY,
+                source = com.am.music.data.model.SongSource.ONLINE,
+                platform = platform,
+                coverUrl = cover,
+            )
+        } else if (source == LOCAL_SOURCE) {
+            // 本地曲只能在本机还原：调用方有本地曲库时自行匹配，匹配不上就丢
+            null
+        } else {
+            null
+        }
+    }
+}

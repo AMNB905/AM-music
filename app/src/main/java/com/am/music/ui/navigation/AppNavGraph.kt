@@ -19,6 +19,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.am.music.AppContainer
+import com.am.music.ui.account.AccountScreen
 import com.am.music.ui.favorites.FavoritesScreen
 import com.am.music.ui.local.LocalMusicScreen
 import com.am.music.ui.online.OnlineMusicScreen
@@ -128,6 +129,13 @@ fun AppNavGraph(
             SettingsScreen(
                 container = container,
                 onOpenLyricsCache = { navController.navigate(Screen.LyricsCache.route) },
+                onOpenAccount = { navController.navigate(Screen.Account.route) },
+            )
+        }
+        composable(Screen.Account.route) {
+            AccountScreen(
+                container = container,
+                onBack = { navController.popBackStack() },
             )
         }
         composable(Screen.LyricsCache.route) {

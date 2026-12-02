@@ -175,6 +175,29 @@ fun PlaylistsScreen(
             }
         }
 
+        // 云同步状态条：登录后出现在标题下、海报墙之上，同步中/失败/最近时间一句话说清
+        item(key = "cloud-sync", span = { GridItemSpan(maxLineSpan) }) {
+            val accountUser by container.accountManager.session.collectAsStateWithLifecycle()
+            val syncState by container.accountManager.syncState.collectAsStateWithLifecycle()
+            if (accountUser != null) {
+                val syncText = when {
+                    syncState.syncing -> "正在同步云歌单…"
+                    syncState.lastError != null -> "云同步失败：${syncState.lastError}"
+                    syncState.lastSyncAt == 0L -> "云同步已开启，等待首次同步"
+                    else -> "云同步已开启 · " + java.text.SimpleDateFormat(
+                        "M月d日 HH:mm",
+                        java.util.Locale.getDefault(),
+                    ).format(java.util.Date(syncState.lastSyncAt))
+                }
+                Text(
+                    text = syncText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 2.dp, bottom = 4.dp),
+                )
+            }
+        }
+
         if (uiState.isLoading) {
             // 冷启动那一下：先把墙的骨架铺出来，等库读到了再换成真格子。
             // 这一段不是「顺便有个转圈」，而是把海报墙的形状先立住，读完之后只是「贴图」。

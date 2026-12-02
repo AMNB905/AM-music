@@ -59,6 +59,13 @@ interface PlaylistDao {
     @Query("SELECT songId FROM playlist_songs WHERE playlistId = :playlistId ORDER BY position")
     fun observeSongIds(playlistId: Long): Flow<List<String>>
 
+    @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
+    suspend fun playlistsOnce(): List<PlaylistEntity>
+
+    /** 云同步用的一次性曲目全量（含元数据列）。 */
+    @Query("SELECT * FROM playlist_songs WHERE playlistId = :playlistId ORDER BY position")
+    suspend fun songsOnce(playlistId: Long): List<PlaylistSongEntity>
+
     @Query("SELECT * FROM playlist_songs WHERE playlistId = :playlistId ORDER BY position")
     fun observeSongs(playlistId: Long): Flow<List<PlaylistSongEntity>>
 

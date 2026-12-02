@@ -94,4 +94,12 @@ class PlaylistRepository(private val dao: PlaylistDao) {
         dao.updatePositions(playlistId, songIds)
 
     suspend fun playlistIdsFor(songId: String): List<Long> = dao.playlistIdsFor(songId)
+
+    // ── 云同步专用（见 AccountManager）─────────────────────
+
+    /** 一次性歌单全量：同步推送时序列化用。 */
+    suspend fun playlistsOnce(): List<PlaylistEntity> = dao.playlistsOnce()
+
+    /** 一次性曲目全量（含元数据列）：同步推送时序列化用。 */
+    suspend fun songsOnce(playlistId: Long): List<PlaylistSongEntity> = dao.songsOnce(playlistId)
 }
