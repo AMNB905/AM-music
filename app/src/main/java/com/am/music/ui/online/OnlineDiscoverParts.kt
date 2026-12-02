@@ -153,10 +153,10 @@ internal fun RecognizeEntry(onClick: () -> Unit) {
 }
 
 /**
- * 汽水推荐（刷音乐）入口：只在汽水音源下出现，顶替 QQ/网易「每日推荐」的空缺位。
+ * 汽水推荐入口：只在汽水音源下出现。点一下直接拉推荐流起播，进播放页听。
  *
- * 形态与「听歌识曲」行保持同一套版式（图标 + 两行文案 + 箭头），但图标换成
- * 声波律动的 [Icons.Default.GraphicEq]——「刷一刷」的动感，一眼和识曲区分开。
+ * 形态与「听歌识曲」行保持同一套版式（图标 + 两行文案 + 箭头），图标用
+ * 声波律动的 [Icons.Default.GraphicEq]，一眼和识曲区分开。
  */
 @Composable
 internal fun QishuiFeedEntry(onClick: () -> Unit) {
@@ -183,7 +183,7 @@ internal fun QishuiFeedEntry(onClick: () -> Unit) {
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "刷一刷，每次都是一批新歌",
+                text = "每次一批新歌",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

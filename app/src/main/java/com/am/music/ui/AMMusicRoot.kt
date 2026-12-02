@@ -53,10 +53,13 @@ import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -65,6 +68,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,6 +103,8 @@ import com.am.music.data.update.UpdateVerdict
 import com.am.music.util.CrashBreadcrumb
 import com.am.music.ui.theme.Motion
 import com.am.music.ui.components.AlbumArt
+import com.am.music.ui.components.AppDrawerContent
+import com.am.music.ui.components.LocalDrawerOpen
 import com.am.music.ui.components.FloatingIsland
 import com.am.music.ui.components.FloatingTabBar
 import com.am.music.ui.components.FloatingTabSpec
@@ -116,6 +122,7 @@ import com.am.music.ui.onboarding.OnboardingTargets
 import com.am.music.ui.onboarding.rememberOnboardingSteps
 import com.am.music.util.CrashLog
 import com.am.music.playback.PlaybackNotice
+import kotlinx.coroutines.launch
 import com.am.music.ui.components.MiniPlayer
 import com.am.music.ui.components.PlaybackPending
 import com.am.music.ui.components.NoticeBar
@@ -139,6 +146,10 @@ fun AMMusicRoot(container: AppContainer) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val playbackState by container.playbackManager.state.collectAsStateWithLifecycle()
+
+    // 全局侧边栏：只留头部按钮唤起（手势关闭），避免和页面内横向滑动手势抢触控。
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val drawerScope = rememberCoroutineScope()
 
     // 灵动岛点「封面/歌名」时把用户送回播放页：App 在前台走这里，不闪 Activity
     DisposableEffect(navController) {
@@ -346,15 +357,30 @@ fun AMMusicRoot(container: AppContainer) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        CompositionLocalProvider(
-            LocalBottomBarInset provides if (showBottomBars) bottomInset else 0.dp,
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = false,
+            drawerContent = {
+                AppDrawerContent(
+                    container = container,
+                    onNavigate = { screen ->
+                        drawerScope.launch { drawerState.close() }
+                        navController.navigate(screen.route) { launchSingleTop = true }
+                    },
+                )
+            },
         ) {
-            AppNavGraph(
-                navController = navController,
-                container = container,
-                hasAudioPermission = hasAudioPermission,
-                onRequestAudioPermission = { permissionLauncher.launch(arrayOf(audioPermission)) },
-            )
+            CompositionLocalProvider(
+                LocalBottomBarInset provides if (showBottomBars) bottomInset else 0.dp,
+                LocalDrawerOpen provides { drawerScope.launch { drawerState.open() } },
+            ) {
+                AppNavGraph(
+                    navController = navController,
+                    container = container,
+                    hasAudioPermission = hasAudioPermission,
+                    onRequestAudioPermission = { permissionLauncher.launch(arrayOf(audioPermission)) },
+                )
+            }
         }
 
         AnimatedVisibility(

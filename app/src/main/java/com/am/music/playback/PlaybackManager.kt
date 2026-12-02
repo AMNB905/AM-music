@@ -761,7 +761,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
     /**
      * 批量插队：按顺序逐个 resolve，依次接到当前曲目后面，不打断播放。
-     * 刷音乐页专用于「正在播队尾时新一批到位」——把它们接上，避免 6 首播完
+     * 推荐流续载专用：「正在播队尾时新一批到位」——把它们接上，避免一批播完
      * 绕回第一首（列表循环）。已在队列里的歌直接跳过，不重复插。
      */
     fun playNextAll(songs: List<Song>) {

@@ -61,6 +61,7 @@ import com.am.music.ui.components.RotatingLoadingHint
 import com.am.music.ui.components.SongActionsDialog
 import com.am.music.ui.components.SongItem
 import com.am.music.ui.components.SongListSkeleton
+import com.am.music.ui.components.DrawerOpenButton
 import com.am.music.ui.components.bottomBarInset
 import com.am.music.ui.components.rememberPlayAction
 import com.am.music.ui.components.statusBarTopPadding
@@ -79,7 +80,7 @@ fun OnlineMusicScreen(
     container: AppContainer,
     modifier: Modifier = Modifier,
     onRecognize: () -> Unit = {},
-    onQishuiFeed: () -> Unit = {},
+    onOpenPlayer: () -> Unit = {},
     viewModel: OnlineMusicViewModel = viewModel { OnlineMusicViewModel(container) },
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -104,6 +105,9 @@ fun OnlineMusicScreen(
                             .padding(start = 24.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (uiState.openedPlaylist == null) {
+                            DrawerOpenButton(container)
+                        }
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = if (uiState.openedPlaylist != null) "歌单" else "在线",
@@ -223,12 +227,11 @@ fun OnlineMusicScreen(
 
             if (uiState.query.isBlank()) {
                 item(key = "recognize-entry") { RecognizeEntry(onClick = onRecognize) }
-                // 汽水推荐（刷音乐）：只有汽水音源有这块——QQ/网易的「每日推荐」在汽水侧
-                // 没有对应接口，官方对应形态是竖滑推荐流。入口卡替代空缺位，点进全屏刷音乐页。
+                // 汽水推荐：只有汽水音源有这块。点入口直接拉推荐流起播，进播放页听。
                 if (uiState.platform == OnlinePlatform.QISHUI) {
                     item(key = "qishui-feed-entry") {
                         Box(Modifier.animateItem(fadeInSpec = tween(220))) {
-                            QishuiFeedEntry(onClick = onQishuiFeed)
+                            QishuiFeedEntry(onClick = { viewModel.startQishuiFeed(onOpenPlayer) })
                         }
                     }
                 }

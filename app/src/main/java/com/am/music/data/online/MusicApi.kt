@@ -309,7 +309,7 @@ class MusicApi(
     }.getOrDefault(emptyList()).distinctBy { it.key }
 
     /**
-     * 汽水推荐流（刷音乐）：`qs/api/feed?played=id1,id2&session=N`，服务端签名直调
+     * 汽水推荐流：`qs/api/feed?played=id1,id2&session=N`，服务端签名直调
      * 汽水 `luna/pc/feed/song-tab`，每轮 6 首；无 cursor 翻页——把已拿到的 track id
      * 作为 played 传回，服务端按此去重换新。
      *

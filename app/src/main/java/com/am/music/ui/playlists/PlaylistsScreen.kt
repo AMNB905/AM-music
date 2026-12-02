@@ -68,6 +68,7 @@ import com.am.music.AppContainer
 import com.am.music.playback.PlaybackNotice
 import com.am.music.data.db.PlaylistWithCount
 import com.am.music.data.playlist.PlaylistCovers
+import com.am.music.ui.components.DrawerOpenButton
 import com.am.music.ui.components.MotionIconButton
 import com.am.music.ui.components.SkeletonBlock
 import com.am.music.ui.components.AmAlertDialog
@@ -160,6 +161,7 @@ fun PlaylistsScreen(
                     .padding(top = 20.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                DrawerOpenButton(container)
                 Text(
                     text = "歌单",
                     style = MaterialTheme.typography.headlineMedium,

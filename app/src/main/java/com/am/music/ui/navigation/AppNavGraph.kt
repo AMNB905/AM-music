@@ -25,7 +25,6 @@ import com.am.music.ui.friends.FriendsScreen
 import com.am.music.ui.listen.ListenTogetherScreen
 import com.am.music.ui.local.LocalMusicScreen
 import com.am.music.ui.online.OnlineMusicScreen
-import com.am.music.ui.online.QishuiFeedScreen
 import com.am.music.ui.playlists.AddSongsScreen
 import com.am.music.ui.playlists.PlaylistDetailScreen
 import com.am.music.ui.playlists.PlaylistsScreen
@@ -108,13 +107,6 @@ fun AppNavGraph(
             OnlineMusicScreen(
                 container = container,
                 onRecognize = { navController.navigate(Screen.Recognize.route) },
-                onQishuiFeed = { navController.navigate(Screen.QishuiFeed.route) },
-            )
-        }
-        composable(Screen.QishuiFeed.route) {
-            QishuiFeedScreen(
-                container = container,
-                onBack = { navController.popBackStack() },
                 onOpenPlayer = { navController.navigate(Screen.Player.route) },
             )
         }
@@ -131,15 +123,12 @@ fun AppNavGraph(
             SettingsScreen(
                 container = container,
                 onOpenLyricsCache = { navController.navigate(Screen.LyricsCache.route) },
-                onOpenAccount = { navController.navigate(Screen.Account.route) },
             )
         }
         composable(Screen.Account.route) {
             AccountScreen(
                 container = container,
                 onBack = { navController.popBackStack() },
-                onOpenFriends = { navController.navigate(Screen.Friends.route) },
-                onOpenListen = { navController.navigate(Screen.ListenTogether.route) },
             )
         }
         composable(Screen.Friends.route) {

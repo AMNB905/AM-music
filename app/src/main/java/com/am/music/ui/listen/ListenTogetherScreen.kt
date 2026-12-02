@@ -140,18 +140,12 @@ fun ListenTogetherScreen(
         if (current == null) {
             // 未进房：创建 / 输码加入 / 房间列表
             Column(Modifier.padding(horizontal = 24.dp)) {
-                Text(
-                    text = "和好友同步听同一首歌",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
                 Button(
                     onClick = {
                         scope.launch {
                             busy = true
                             container.accountManager.listenCreate("我的房间")
-                                .onSuccess { room = it; message = "房间已创建，把房间码发给好友" }
+                                .onSuccess { room = it; message = "房间已创建，把码发给好友" }
                                 .onFailure { message = (it as? AccountException)?.message ?: "创建失败" }
                             busy = false
                         }
@@ -231,7 +225,7 @@ fun ListenTogetherScreen(
                                 scope.launch {
                                     container.accountManager.listenJoin(brief.code)
                                         .onSuccess { room = it }
-                                        .onFailure { message = "加入失败，房间可能已结束" }
+                                        .onFailure { message = "加入失败" }
                                 }
                             }) { Text("加入") }
                         }
@@ -271,7 +265,7 @@ fun ListenTogetherScreen(
                 val song = current.song
                 if (song == null) {
                     Text(
-                        text = "还在选歌，等房主播一首",
+                        text = "还没选歌",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -305,9 +299,9 @@ fun ListenTogetherScreen(
                         TextButton(onClick = {
                             if (song.isOnline || song.uri != android.net.Uri.EMPTY) {
                                 container.playbackManager.playContext(listOf(song), 0)
-                                message = "已切到这首歌"
+                                message = "已切过去"
                             } else {
-                                message = "这首歌需要本机有对应音源"
+                                message = "本机没有这首音源"
                             }
                         }) { Text("跟着听") }
                     }

@@ -67,8 +67,6 @@ fun AccountScreen(
     container: AppContainer,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenFriends: () -> Unit = {},
-    onOpenListen: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val session by container.accountManager.session.collectAsStateWithLifecycle()
@@ -168,8 +166,6 @@ fun AccountScreen(
                 onEditingBioChange = { editingBio = it },
                 message = message,
                 onMessage = { message = it },
-                onOpenFriends = onOpenFriends,
-                onOpenListen = onOpenListen,
             )
         }
 
@@ -271,8 +267,6 @@ private fun ProfileSection(
     onEditingBioChange: (Boolean) -> Unit,
     message: String?,
     onMessage: (String?) -> Unit,
-    onOpenFriends: () -> Unit = {},
-    onOpenListen: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var editDraft by rememberSaveable { mutableStateOf("") }
@@ -378,11 +372,6 @@ private fun ProfileSection(
         }
 
         Spacer(Modifier.height(12.dp))
-        // 社交入口：好友管理（在线状态/申请）与一起听（同步听歌）
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            androidx.compose.material3.OutlinedButton(onClick = onOpenFriends) { Text("好友管理") }
-            androidx.compose.material3.OutlinedButton(onClick = onOpenListen) { Text("一起听") }
-        }
 
         HorizontalDivider(
             modifier = Modifier.padding(vertical = 12.dp),

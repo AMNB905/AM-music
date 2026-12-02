@@ -33,7 +33,7 @@ interface OnlineMusicRepository {
     suspend fun search(keyword: String, platform: OnlinePlatform): List<Song>
 
     /**
-     * 汽水推荐流（刷音乐）：把已拿到的 track id 传回去重换新，每轮 6 首。
+     * 汽水推荐流：把已拿到的 track id 传回去重换新，每轮 6 首。
      * 连续换新型数据，不走快照缓存；只有汽水音源实现，其它平台返回 null。
      * null = 请求失败（调用方重试）；空列表 = 服务端确认没有更多。
      */

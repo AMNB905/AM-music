@@ -70,6 +70,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.am.music.AppContainer
 import com.am.music.data.download.DownloadsRepository
 import com.am.music.data.model.Song
+import com.am.music.ui.components.DrawerOpenButton
 import com.am.music.ui.components.MotionIconButton
 import com.am.music.ui.components.PhaseTransition
 import com.am.music.ui.components.IconAppear
@@ -178,6 +179,7 @@ fun LocalMusicScreen(
                         .padding(start = 24.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    DrawerOpenButton(container)
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = "本地",

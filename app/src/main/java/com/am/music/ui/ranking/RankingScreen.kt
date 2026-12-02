@@ -45,6 +45,7 @@ import com.am.music.data.model.OnlinePlatform
 import com.am.music.data.model.RankingBoard
 import com.am.music.data.model.Song
 import com.am.music.ui.components.AlbumArt
+import com.am.music.ui.components.DrawerOpenButton
 import com.am.music.ui.components.IconAppear
 import com.am.music.ui.components.animatedIconColor
 import com.am.music.ui.components.EmptyState
@@ -98,6 +99,7 @@ fun RankingScreen(
                         .padding(start = 24.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    DrawerOpenButton(container)
                     Text(
                         text = "排行榜",
                         style = MaterialTheme.typography.headlineMedium,

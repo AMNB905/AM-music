@@ -115,7 +115,7 @@ fun FriendsScreen(
                 value = keyword,
                 onValueChange = { keyword = it },
                 singleLine = true,
-                label = { Text("搜索用户名或昵称") },
+                label = { Text("搜用户名 / 昵称") },
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
@@ -125,8 +125,8 @@ fun FriendsScreen(
                     scope.launch {
                         searching = true
                         container.accountManager.searchUsers(keyword.trim())
-                            .onSuccess { results = it; message = if (it.isEmpty()) "没找到这个用户" else null }
-                            .onFailure { message = "搜索失败，检查网络" }
+                            .onSuccess { results = it; message = if (it.isEmpty()) "没找到" else null }
+                            .onFailure { message = "搜索失败" }
                         searching = false
                     }
                 },
@@ -156,7 +156,7 @@ fun FriendsScreen(
                             scope.launch {
                                 container.accountManager.requestFriend(user.username)
                                     .onSuccess { status ->
-                                        message = if (status == "friends") "你们已成为好友" else "已发送申请"
+                                        message = if (status == "friends") "已成为好友" else "已发送申请"
                                         reload()
                                     }
                                     .onFailure { message = (it as? AccountException)?.message ?: "发送失败" }
@@ -180,7 +180,7 @@ fun FriendsScreen(
                         Column(Modifier.weight(1f)) {
                             Text(request.nickname.ifBlank { request.username }, style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = "@${request.username} 想加你为好友",
+                                text = "@${request.username} 想加你好友",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -205,7 +205,7 @@ fun FriendsScreen(
             if (loading) {
                 item(key = "loading") {
                     Text(
-                        text = "正在加载…",
+                        text = "加载中…",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
@@ -216,7 +216,7 @@ fun FriendsScreen(
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                         EmptyState(
                             title = "还没有好友",
-                            subtitle = "在上面搜用户名，发出第一条好友申请",
+                            subtitle = "搜用户名就能加",
                             modifier = Modifier.padding(top = 24.dp),
                         )
                     }
