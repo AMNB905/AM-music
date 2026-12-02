@@ -5,7 +5,7 @@
     "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.25/AMMusic-0.7.25.apk",
     "notes": "账户功能上线：登录/注册、资料编辑、云歌单同步（设置页新增「账户」入口）。老账户（AMBFQ 时期注册的）密码直接可用，无需迁移。",
     "asset": "AMMusic-0.7.25.apk",
-    "size": 0
+    "size": 2952805
   },
   "force": {
     "belowCode": 29,
