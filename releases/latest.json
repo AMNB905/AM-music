@@ -1,10 +1,10 @@
 {
   "latest": {
-    "code": 146,
-    "name": "0.7.33",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.33/Nova-0.7.33.apk",
-    "notes": "全新品牌 Nova + 圆角图标；一起听新增强制跟听（房主锁定全员）；修复从歌单加歌列表为空；未登录也能正常播放；新增省流模式（不加载在线图片）；搜索结果支持按音源筛选。",
-    "asset": "Nova-0.7.33.apk",
+    "code": 147,
+    "name": "0.7.34",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.34/Nova-0.7.34.apk",
+    "notes": "未登录禁止播放：点歌/切歌/继续播提示登录；退出登录立即暂停；一起听未登录点歌提示登录。",
+    "asset": "Nova-0.7.34.apk",
     "size": 3067885
   },
   "force": {
