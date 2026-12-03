@@ -345,9 +345,9 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
             )
         }
         viewModelScope.launch {
-            // 汽水只有搜索，没有榜单/每日/歌单这些发现页内容——探活即可，
+            // 汽水/波点只有搜索，没有榜单/每日/歌单这些发现页内容——探活即可，
             // 不能因为「发现内容为空」误报「音源挂了」。
-            if (platform == OnlinePlatform.QISHUI) {
+            if (platform == OnlinePlatform.QISHUI || platform == OnlinePlatform.BODIAN) {
                 val reachable = runCatching { repository.health(platform) }.getOrDefault(false)
                 _uiState.update {
                     if (it.platform == platform) {

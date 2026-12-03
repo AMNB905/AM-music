@@ -108,6 +108,8 @@ class MusicApi(
                 OnlinePlatform.NETEASE -> request(p("p02"), mapOf("q" to keyword))
                 // 汽水后端返回的条目与 parseSong 的通用字段一一对应，直接复用解析
                 OnlinePlatform.QISHUI -> request(p("p26"), mapOf("q" to keyword, "n" to "30"))
+                // 波点：data 直接是条目数组（id/name/artist/album/cover/durationSec）
+                OnlinePlatform.BODIAN -> request(p("p32"), mapOf("q" to keyword, "n" to "30"))
             } ?: return@withContext emptyList()
             runCatching {
                 val json = JSONObject(body)
@@ -136,9 +138,20 @@ class MusicApi(
                 OnlinePlatform.QISHUI ->
                     request(p("p30"), mapOf("id" to song.id, "quality" to quality))
                         ?: request(p("p27"), mapOf("id" to song.id, "quality" to quality))
+
+                // 波点直链：CDN 签名短期有效，与 QQ/网易一样拿到 data.url 即播；
+                // data.ok=false 是上游取链失败（HTTP 仍是 200），按取不到流处理
+                OnlinePlatform.BODIAN -> {
+                    val (format, br) = if (quality == "flac") "ff" to "2000kflac" else "mp3" to "320kmp3"
+                    request(p("p33"), mapOf("musicId" to song.id, "format" to format, "br" to br))
+                }
             } ?: return@withContext null
             runCatching {
                 val data = JSONObject(body).optJSONObject("data")
+                // 波点取链失败（上游码 20018/20012 等）：ok=false，url 为空串，直接按无流处理
+                if (platform == OnlinePlatform.BODIAN && data != null && !data.optBoolean("ok", true)) {
+                    return@runCatching null
+                }
                 val url = httpUrl(data?.optString("url").orEmpty()) ?: return@runCatching null
                 if (platform == OnlinePlatform.QISHUI && !url.contains("/qs/api/stream")) {
                     // streaminfo 返回的是加密 CDN 直链：登记密钥，播放/下载由 Qishui 解密链路处理
@@ -160,6 +173,14 @@ class MusicApi(
             // 汽水：服务端把 track_v2 里的 KRC 逐字歌词转成了逐字 LRC，data 是对象取 content
             OnlinePlatform.QISHUI -> request(p("p29"), mapOf("id" to song.id))
                 ?.let { runCatching { JSONObject(it).optJSONObject("data")?.optString("content").orEmpty() }.getOrNull() }
+            // 波点：404 = 歌词不存在（正常业务分支），data.lrc 是已转换好的标准 LRC
+            OnlinePlatform.BODIAN -> {
+                val body = request(
+                    p("p34"),
+                    mapOf("musicId" to song.id, "name" to song.title, "artist" to song.artist),
+                ) ?: return@withContext null
+                runCatching { JSONObject(body).optJSONObject("data")?.optString("lrc").orEmpty() }.getOrNull()
+            }
         } ?: return@withContext null
         runCatching {
             normalizeLrc(raw)
@@ -189,7 +210,7 @@ class MusicApi(
                     parseHotNetease(body)
                 }
 
-                OnlinePlatform.QISHUI -> emptyList()
+                OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> emptyList()
             }
         }
 
@@ -200,7 +221,7 @@ class MusicApi(
             when (platform) {
                 OnlinePlatform.QQ -> parseHotQq(body)
                 OnlinePlatform.NETEASE -> parseHotNetease(body)
-                OnlinePlatform.QISHUI -> emptyList()
+                OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> emptyList()
             }.takeIf { it.isNotEmpty() }
         }
 
@@ -276,6 +297,10 @@ class MusicApi(
         platform: OnlinePlatform = OnlinePlatform.NETEASE,
         forceRefresh: Boolean = false,
     ): List<Song> = withContext(Dispatchers.IO) {
+        // 汽水/波点没有榜单体系，不该走到这里；兜底返回空，别错拿网易的路径
+        if (platform == OnlinePlatform.QISHUI || platform == OnlinePlatform.BODIAN) {
+            return@withContext emptyList()
+        }
         val path = if (platform == OnlinePlatform.QQ) p("p10") else p("p11")
         val body = cachedRequest(
             cacheKey = toplistKey(boardId, limit, platform),
@@ -368,8 +393,8 @@ class MusicApi(
                 parseQqDaily(body).take(limit)
             }
 
-            // 汽水没有榜单/每日推荐/歌单体系，入口对汽水页签隐藏
-            OnlinePlatform.QISHUI -> emptyList()
+            // 汽水/波点没有榜单/每日推荐/歌单体系，入口对这两个页签隐藏
+            OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> emptyList()
         }
     }
 
@@ -382,7 +407,7 @@ class MusicApi(
         val songs = when (platform) {
             OnlinePlatform.NETEASE -> parseNeteaseDaily(body)
             OnlinePlatform.QQ -> parseQqDaily(body).take(limit)
-            OnlinePlatform.QISHUI -> emptyList()
+            OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> emptyList()
         }
         songs.takeIf { it.isNotEmpty() }
     }
@@ -426,7 +451,7 @@ class MusicApi(
                     )
                 }
 
-                OnlinePlatform.QISHUI -> null
+                OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> null
             } ?: return@withContext emptyList()
 
             runCatching {
@@ -463,7 +488,7 @@ class MusicApi(
                     params = mapOf("act" to "wiki", "songmid" to song.id),
                 )
 
-                OnlinePlatform.QISHUI -> null
+                OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> null
             } ?: return@withContext null
 
             runCatching {
@@ -471,7 +496,7 @@ class MusicApi(
                 when (platform) {
                     OnlinePlatform.QQ -> qqFacts(data, song)
                     OnlinePlatform.NETEASE -> neteaseFacts(data, song)
-                    OnlinePlatform.QISHUI -> null
+                    OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> null
                 }
             }.getOrNull()
         }
@@ -660,6 +685,7 @@ class MusicApi(
             OnlinePlatform.QQ -> request(p("p20"), emptyMap())
             OnlinePlatform.NETEASE -> request(p("p21"), emptyMap())
             OnlinePlatform.QISHUI -> request(p("p28"), emptyMap())
+            OnlinePlatform.BODIAN -> request(p("p35"), emptyMap())
         } ?: return@withContext false
         runCatching {
             JSONObject(body).optJSONObject("data")?.optBoolean("ok") ?: false

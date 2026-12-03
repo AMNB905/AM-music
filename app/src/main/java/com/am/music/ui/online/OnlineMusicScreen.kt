@@ -181,6 +181,12 @@ fun OnlineMusicScreen(
                                 selected = uiState.platform == OnlinePlatform.QISHUI,
                                 onClick = { viewModel.switchPlatform(OnlinePlatform.QISHUI) },
                             )
+                            Spacer(Modifier.width(26.dp))
+                            PlatformTab(
+                                label = OnlinePlatform.BODIAN.label,
+                                selected = uiState.platform == OnlinePlatform.BODIAN,
+                                onClick = { viewModel.switchPlatform(OnlinePlatform.BODIAN) },
+                            )
                         }
                     } else {
                         Row(

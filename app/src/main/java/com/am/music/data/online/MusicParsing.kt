@@ -59,8 +59,8 @@ internal object MusicParsing {
         val id = when (platform) {
             OnlinePlatform.NETEASE -> obj.optString("id")
             OnlinePlatform.QQ -> obj.optString("mid").ifBlank { obj.optString("songmid") }
-            // 汽水没有相似歌曲接口，这个分支只为编译完整保留
-            OnlinePlatform.QISHUI -> obj.optString("id")
+            // 汽水/波点没有相似歌曲接口，这个分支只为编译完整保留
+            OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> obj.optString("id")
         }
         if (id.isBlank()) return null
         val qqAlbumMid = obj.optString("albummid")
@@ -68,13 +68,13 @@ internal object MusicParsing {
             OnlinePlatform.NETEASE -> obj.optString("coverImgUrl")
             OnlinePlatform.QQ -> if (qqAlbumMid.isBlank()) "" else
                 "https://y.qq.com/music/photo_new/T002R500x500M000$qqAlbumMid.jpg"
-            OnlinePlatform.QISHUI -> obj.optString("cover")
+            OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> obj.optString("cover")
         }
         val durationMs = when (platform) {
             // 网易给的是毫秒（duration），QQ 给的是秒（interval）
             OnlinePlatform.NETEASE -> obj.optLong("duration", 0L)
             OnlinePlatform.QQ -> obj.optLong("interval", 0L) * 1000L
-            OnlinePlatform.QISHUI -> obj.optLong("durationMs", 0L)
+            OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> obj.optLong("durationMs", 0L)
         }
         return Song(
             id = id,
@@ -82,7 +82,7 @@ internal object MusicParsing {
             artist = when (platform) {
                 OnlinePlatform.NETEASE -> obj.optString("artistNames")
                 OnlinePlatform.QQ -> obj.optString("singer")
-                OnlinePlatform.QISHUI -> obj.optString("artist")
+                OnlinePlatform.QISHUI, OnlinePlatform.BODIAN -> obj.optString("artist")
             }.ifBlank { "未知艺术家" },
             album = obj.optString("album"),
             durationMs = durationMs,
@@ -155,7 +155,9 @@ internal object MusicParsing {
         val title = obj.optString("name").ifBlank { obj.optString("title") }
         val artist = obj.optString("artist").ifBlank { obj.optString("singer") }
         val album = obj.optString("album")
-        val durationMs = obj.optLong("durationMs", 0L).takeIf { it > 0 } ?: (obj.optLong("duration", 0L) * 1000L)
+        val durationMs = obj.optLong("durationMs", 0L).takeIf { it > 0 }
+            ?: obj.optLong("durationSec", 0L).takeIf { it > 0 }?.let { it * 1000L }
+            ?: (obj.optLong("duration", 0L) * 1000L)
         val cover = obj.optString("cover").ifBlank { obj.optString("coverUrl") }
             .ifBlank { obj.optString("cover_small") }
 

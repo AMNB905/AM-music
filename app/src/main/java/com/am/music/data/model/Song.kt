@@ -8,7 +8,8 @@ enum class SongSource { LOCAL, ONLINE }
 enum class OnlinePlatform(val key: String, val label: String) {
     QQ("qq", "QQ音乐"),
     NETEASE("netease", "网易云"),
-    QISHUI("qishui", "汽水");
+    QISHUI("qishui", "汽水"),
+    BODIAN("bodian", "波点");
 
     companion object {
         fun fromKey(key: String?): OnlinePlatform? = entries.firstOrNull { it.key == key }
