@@ -1,10 +1,10 @@
 {
   "latest": {
-    "code": 143,
-    "name": "0.7.30",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.30/AMMusic-0.7.30.apk",
-    "notes": "汽水解密音频正式存储离线可听；修复在线页侧边栏对齐、定时关闭失效、我喜欢移除复活；好友列表拼音排序+备注+置顶；我喜欢/最近听过补搜索；我喜欢支持拖动排序和新歌在上/在下切换。",
-    "asset": "AMMusic-0.7.30.apk",
+    "code": 144,
+    "name": "0.7.31",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.31/AMMusic-0.7.31.apk",
+    "notes": "新增第四音源「波点」（酷我曲库）：搜索、320k/无损播放、逐字歌词，付费歌服务端自动解锁；波点页签只有搜索，无每日推荐与排行榜。",
+    "asset": "AMMusic-0.7.31.apk",
     "size": 3018341
   },
   "force": {
