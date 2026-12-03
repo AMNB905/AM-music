@@ -1,11 +1,11 @@
 {
   "latest": {
-    "code": 144,
-    "name": "0.7.31",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.31/AMMusic-0.7.31.apk",
-    "notes": "新增第四音源「波点」（酷我曲库）：搜索、320k/无损播放、逐字歌词，付费歌服务端自动解锁；波点页签只有搜索，无每日推荐与排行榜。",
-    "asset": "AMMusic-0.7.31.apk",
-    "size": 3018341
+    "code": 145,
+    "name": "0.7.32",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.32/AMMusic-0.7.32.apk",
+    "notes": "一起听页全新排版：正在播放大卡、成员头像横排、房主徽标；房主可上一首/下一首切歌；加歌支持从歌单多选；修复汽水解密完成后解密卡不消失。",
+    "asset": "AMMusic-0.7.32.apk",
+    "size": 3034725
   },
   "force": {
     "belowCode": 29,
