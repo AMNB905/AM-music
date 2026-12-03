@@ -77,6 +77,7 @@ import com.am.music.data.account.ListenRoomBrief
 import com.am.music.data.account.UserSummary
 import com.am.music.data.model.OnlinePlatform
 import com.am.music.data.db.PlaylistEntity
+import com.am.music.data.db.toSong
 import com.am.music.data.model.Song
 import com.am.music.ui.components.EmptyState
 import com.am.music.ui.components.MotionIconButton
@@ -209,7 +210,9 @@ fun ListenTogetherScreen(
                     message = "房间已结束"
                     break
                 }
-                if (follow) adoptRoomState(container, latest)
+                // 0.7.33 强制跟听：房主开了 forceFollow，成员本地 follow 视为强制开启
+                val effectiveFollow = follow || latest.forceFollow
+                if (effectiveFollow) adoptRoomState(container, latest)
                 pushLocalState(container, latest)
                 delay(5_000)
             }
@@ -690,8 +693,16 @@ private fun RoomView(
                                 if (playingRoomSong) {
                                     container.playbackManager.togglePlayPause()
                                 } else {
-                                    // 没在放房间的歌：点一下就加入当前这首（服务端把位置对齐到队首锚点）
-                                    scope.launch { runCatching { container.accountManager.listenSkip(room.code, room.queueIndex) } }
+                                    // 没在放房间的歌：登录态走服务端切歌（全员对齐）；
+                                    // 未登录（旧房间缓存残留）直接本地起播，不再静默失败
+                                    if (container.accountManager.session.value == null) {
+                                        container.playbackManager.playContext(
+                                            room.queue.ifEmpty { listOf(song) },
+                                            room.queueIndex,
+                                        )
+                                    } else {
+                                        scope.launch { runCatching { container.accountManager.listenSkip(room.code, room.queueIndex) } }
+                                    }
                                 }
                             },
                         contentAlignment = Alignment.Center,
@@ -748,6 +759,9 @@ private fun RoomView(
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+            // 0.7.33 强制跟听：房主多一个「强制」开关；成员的跟听被锁死在开
+            val forced = room.forceFollow
+            val followShown = follow || forced
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
@@ -756,11 +770,27 @@ private fun RoomView(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "跟听",
+                    text = if (forced) "强制跟听" else "跟听",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (follow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (followShown) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Switch(checked = follow, onCheckedChange = onFollowChange)
+                if (isHost) {
+                    Switch(
+                        checked = forced,
+                        onCheckedChange = { force ->
+                            scope.launch {
+                                runCatching { container.accountManager.listenForceFollow(room.code, force) }
+                                    .onFailure { onMessage("切换失败，稍后再试") }
+                            }
+                        },
+                    )
+                } else {
+                    Switch(
+                        checked = followShown,
+                        onCheckedChange = { if (forced) onMessage("房主已开启强制跟听") else onFollowChange(it) },
+                        enabled = !forced,
+                    )
+                }
             }
         }
         LazyRow(
@@ -975,9 +1005,14 @@ private fun QueueSection(
                         )
                         .pressFeedback(scale = 1f, dim = 0.05f)
                         .clickable {
-                            // 点播：任何人可跳；先推服务端（别人下一轮跟上），本地也立刻切
-                            scope.launch {
-                                runCatching { container.accountManager.listenSkip(room.code, index) }
+                            // 点播：登录态先推服务端（别人下一轮跟上），本地也立刻切；
+                            // 未登录兜底：只本地切过去，不装作同步成功
+                            if (container.accountManager.session.value == null) {
+                                container.playbackManager.playContext(room.queue, index)
+                            } else {
+                                scope.launch {
+                                    runCatching { container.accountManager.listenSkip(room.code, index) }
+                                }
                             }
                         }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -1167,9 +1202,12 @@ private fun AddSongDialog(
         playlistSongs = null
         scope.launch {
             playlistSongs = runCatching {
+                // 0.7.33：用歌单详情页同款 toSong 解析——本地曲库只兜底本地文件的 uri，
+                // 在线歌（qq/netease/qs/bodian）靠行内元数据直接还原；
+                // 之前只按 library[songId] 映射，在线歌全被过滤成空列表。
                 val library = container.localMusicRepository.loadSongs().associateBy { it.key }
                 container.playlistRepository.songsOnce(entity.id)
-                    .mapNotNull { library[it.songId] }
+                    .mapNotNull { it.toSong(library) }
             }.getOrDefault(emptyList())
         }
     }

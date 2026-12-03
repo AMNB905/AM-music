@@ -95,6 +95,7 @@ fun SettingsScreen(
     val accentArgb by container.settingsRepository.accentColor.collectAsStateWithLifecycle()
     val mixWithOthers by container.settingsRepository.mixWithOthers.collectAsStateWithLifecycle()
     val hideSystemIsland by container.settingsRepository.hideSystemMediaIsland.collectAsStateWithLifecycle()
+    val dataSaver by container.settingsRepository.dataSaver.collectAsStateWithLifecycle()
     val sleepRemaining by container.sleepTimer.remainingSeconds.collectAsStateWithLifecycle()
     var showSleepDialog by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -250,6 +251,45 @@ fun SettingsScreen(
                     text = "关闭",
                     selected = hideSystemIsland,
                     onClick = { container.settingsRepository.setHideSystemMediaIsland(true) },
+                )
+            }
+
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+
+            // 0.7.33 省流模式：开着就不主动加载任何在线图片（封面/头像/横幅全空）
+            Text(
+                text = "省流模式",
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = if (dataSaver) {
+                    "已开启：封面等在线图片一律不加载，音频照常。"
+                } else {
+                    "关闭：正常加载封面与图片。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+            Row(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Chip(
+                    text = "关闭",
+                    selected = !dataSaver,
+                    onClick = { container.settingsRepository.setDataSaver(false) },
+                )
+                Chip(
+                    text = "开启",
+                    selected = dataSaver,
+                    onClick = { container.settingsRepository.setDataSaver(true) },
                 )
             }
 

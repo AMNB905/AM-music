@@ -107,6 +107,9 @@ class AccountManager(
     private fun clearSession() {
         prefs.edit().remove(KEY_TOKEN).remove(KEY_USER).apply()
         _session.value = null
+        // 0.7.33：登出把一起听的进程级房间缓存一并清掉——
+        // 否则未登录状态下还能看到旧房间页，房内一切操作都在静默失败（表现为「无法播放」）。
+        _listenRoom.value = null
     }
 
     // ── 认证 ────────────────────────────────────────────────
@@ -227,6 +230,11 @@ class AccountManager(
 
     suspend fun listenSkip(code: String, index: Int): Result<ListenRoom> = guarded {
         api.listenSkip(it, code, index)
+    }
+
+    /** 0.7.33：房主切换「强制跟听」。 */
+    suspend fun listenForceFollow(code: String, force: Boolean): Result<ListenRoom> = guarded {
+        api.listenForceFollow(it, code, force).also { room -> _listenRoom.value = room }
     }
 
     suspend fun listenInvite(code: String, username: String): Result<Unit> = guarded {

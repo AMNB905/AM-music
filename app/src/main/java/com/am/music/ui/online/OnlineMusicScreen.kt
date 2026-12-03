@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -359,6 +360,32 @@ fun OnlineMusicScreen(
                         }
                     }
                 }
+                // 0.7.33 音源筛选 chips：全部 / 各音源（带条数），点一下只看该源的结果
+                if (uiState.searchGroups.isNotEmpty()) {
+                    item(key = "search-source-chips") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 6.dp)
+                                .animateItem(fadeInSpec = tween(220)),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val total = uiState.sourceCounts.sumOf { it.second }
+                            SourceChip(
+                                label = "全部 $total",
+                                selected = uiState.resultSource == null,
+                                onClick = { viewModel.selectResultSource(null) },
+                            )
+                            uiState.sourceCounts.forEach { (platform, count) ->
+                                SourceChip(
+                                    label = "${platform.label} $count",
+                                    selected = uiState.resultSource == platform,
+                                    onClick = { viewModel.selectResultSource(platform) },
+                                )
+                            }
+                        }
+                    }
+                }
                 var cursor = 0
                 uiState.searchGroups.forEach { group ->
                     val start = cursor
@@ -411,6 +438,40 @@ fun OnlineMusicScreen(
             song = song,
             container = container,
             onDismiss = { actionSong = null },
+        )
+    }
+}
+
+/** 0.7.33 搜索结果音源筛选 chip：药丸样式，选中态用主色描边。 */
+@Composable
+private fun SourceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerLow
+                },
+            )
+            .pressFeedback(scale = 0.94f, dim = 0.05f)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
         )
     }
 }

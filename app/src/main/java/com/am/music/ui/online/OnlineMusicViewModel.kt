@@ -35,6 +35,10 @@ data class OnlineUiState(
     val openedPlaylist: OnlinePlaylist? = null,
     /** 搜索结果按音源分组；[songs] 是它们的顺序展开，播放下标都以它为准。 */
     val searchGroups: List<SearchGroup> = emptyList(),
+    /** 0.7.33 搜索结果音源筛选：null = 全部音源合并展示，非空 = 只看这一个源。 */
+    val resultSource: OnlinePlatform? = null,
+    /** 各音源结果条数（未筛选全量），筛选 chips 的「全部/各源」计数用它。 */
+    val sourceCounts: List<Pair<OnlinePlatform, Int>> = emptyList(),
     val songs: List<Song> = emptyList(),
     val isSearching: Boolean = false,
     /** 已经有内容在显示、后台还在刷新（此时不该盖骨架屏）。 */
@@ -56,6 +60,9 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
 
     /** 正在跑的那次搜索；新搜索先取消它，避免旧结果回写。 */
     private var searchJob: Job? = null
+
+    /** 最近一次搜索的全量分组（未按音源筛选），筛选切换在它上面做，不重新请求。 */
+    private var fullSearchGroups: List<SearchGroup> = emptyList()
 
     private val _uiState = MutableStateFlow(
         OnlineUiState(searchHistory = container.searchHistoryRepository.recent())
@@ -103,9 +110,11 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
                 reachable = cached?.reachable,
                 isRefreshing = true,
                 message = null,
-                // 搜索结果按新音源重排，不发新请求
-                searchGroups = reorder(_uiState.value.searchGroups, platform),
-                songs = flatten(reorder(_uiState.value.searchGroups, platform)),
+                // 搜索结果按新音源重排，不发新请求；音源筛选切回「全部」
+                searchGroups = reorder(fullSearchGroups, platform),
+                songs = flatten(reorder(fullSearchGroups, platform)),
+                resultSource = null,
+                sourceCounts = fullSearchGroups.map { it.platform to it.songs.size },
             )
         }
         // 内存里没有这份，就先读盘（只读磁盘，不碰网络）
@@ -129,25 +138,30 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
         // 否则「改词之后搜不动」「isSearching 卡在 true」都会在这里发生。
         searchJob?.cancel()
         if (memo != null) {
-            // 搜过的词直接出结果（含两个音源），不再等一次网络
+            // 搜过的词直接出结果（含全部音源），不再等一次网络
             val history = container.searchHistoryRepository.push(keyword)
+            fullSearchGroups = reorder(memo, platform)
             _uiState.update {
                 it.copy(
                     isSearching = false,
                     message = null,
                     openedPlaylist = null,
                     searchHistory = history,
-                    searchGroups = reorder(memo, platform),
-                    songs = flatten(reorder(memo, platform)),
+                    searchGroups = fullSearchGroups,
+                    songs = flatten(fullSearchGroups),
+                    resultSource = null,
+                    sourceCounts = fullSearchGroups.map { it.platform to it.songs.size },
                 )
             }
             return
         }
+        fullSearchGroups = emptyList()
         _uiState.update {
             it.copy(
                 isSearching = true,
                 message = null,
                 openedPlaylist = null,
+                resultSource = null,
                 searchGroups = emptyList(),
                 songs = emptyList(),
             )
@@ -160,12 +174,15 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
             // 请求失败和「真的没有这首歌」是两件事：失败的词不写缓存，
             // 不然弱网抖一次，这个词在这次进程里就永远「查无此歌」了。
             if (outcome.anySuccess) searchByKeyword[keyword] = outcome.groups
+            fullSearchGroups = ordered
             val history = if (total > 0) container.searchHistoryRepository.push(keyword) else _uiState.value.searchHistory
             _uiState.update {
                 it.copy(
                     isSearching = false,
                     searchGroups = ordered,
                     songs = flatten(ordered),
+                    resultSource = null,
+                    sourceCounts = ordered.map { group -> group.platform to group.songs.size },
                     searchHistory = history,
                     message = when {
                         total > 0 -> null
@@ -180,13 +197,34 @@ class OnlineMusicViewModel(private val container: AppContainer) : ViewModel() {
     /** 清空搜索框：结果、提示、请求一起收掉，不要留着上一次的搜索结果和骨架。 */
     fun resetSearch() {
         searchJob?.cancel()
+        fullSearchGroups = emptyList()
         _uiState.update {
             it.copy(
                 query = "",
                 isSearching = false,
                 searchGroups = emptyList(),
                 songs = emptyList(),
+                resultSource = null,
+                sourceCounts = emptyList(),
                 message = null,
+            )
+        }
+    }
+
+    /**
+     * 0.7.33 搜索结果音源筛选：null = 全部音源；非空 = 只看这个源。
+     * 在全量分组上切，不发新请求；播放下标跟着筛后的 [OnlineUiState.songs] 重排。
+     */
+    fun selectResultSource(source: OnlinePlatform?) {
+        val groups = fullSearchGroups
+            .filter { source == null || it.platform == source }
+            .let { reorder(it, _uiState.value.platform) }
+        _uiState.update {
+            it.copy(
+                resultSource = source,
+                searchGroups = groups,
+                songs = flatten(groups),
+                sourceCounts = fullSearchGroups.map { group -> group.platform to group.songs.size },
             )
         }
     }

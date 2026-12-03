@@ -77,6 +77,11 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
 
     /** 封面落盘（filesDir，不随系统清缓存消失）：在线看一次，离线照样有图。 */
     val coverCache = CoverCache(context)
+
+    init {
+        // 省流模式：CoverCache 的联网下载由设置项统一闸住（Coil 侧另有全局拦截器）
+        coverCache.dataSaverEnabled = { settingsRepository.dataSaver.value }
+    }
     val lyricAligner = LyricAligner(onlineMusicRepository)
     val favoritesRepository = FavoritesRepository(database.favoritesDao(), context) {
         settingsRepository.favoritesNewestFirst.value
@@ -246,6 +251,30 @@ class AMMusicApp : Application(), ImageLoaderFactory {
             // 但那会把请求退化成「只读缓存」，封面反而经常一张都不出来。
             // 现在封面自己落盘（CoverCache）兜住了这个问题，这里回到默认行为。
             .diskCache(imageDiskCache)
+            .components {
+                // 0.7.33 省流模式：拦截所有 http(s) 图片请求直接判失败（界面上表现为占位空白），
+                // 本地 file/content 图不受影响；已进缓存的图 Coil 仍会命中，不产生流量。
+                add(object : coil.intercept.Interceptor {
+                    override suspend fun intercept(chain: coil.intercept.Interceptor.Chain): coil.request.ImageResult {
+                        val request = chain.request
+                        val uri = when (val data = request.data) {
+                            is String -> android.net.Uri.parse(data)
+                            is android.net.Uri -> data
+                            else -> null
+                        }
+                        val online = uri?.scheme == "http" || uri?.scheme == "https"
+                        return if (online && container.settingsRepository.dataSaver.value) {
+                            coil.request.ErrorResult(
+                                drawable = null,
+                                request = request,
+                                throwable = java.io.IOException("省流模式：不加载在线图片"),
+                            )
+                        } else {
+                            chain.proceed(request)
+                        }
+                    }
+                })
+            }
             .build()
     }
 

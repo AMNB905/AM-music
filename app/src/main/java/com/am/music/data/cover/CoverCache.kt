@@ -38,6 +38,9 @@ class CoverCache(context: Context) {
     /** 同时在飞的封面最多 5 张：网格一次滚出十几张，全并发只会互相拖慢。 */
     private val gate = Semaphore(5)
 
+    /** 0.7.33 省流模式开关：返回 true 时 ensure() 不再联网下封面（已落盘的照常返回）。 */
+    var dataSaverEnabled: () -> Boolean = { false }
+
     /** 进程内命中表：列表滚动时不要每次都去 stat 磁盘。 */
     private val memo = ConcurrentHashMap<String, File>()
 
@@ -61,6 +64,8 @@ class CoverCache(context: Context) {
     suspend fun ensure(url: String?): File? {
         val key = url?.takeIf { it.startsWith("http") } ?: return null
         peek(key)?.let { return it }
+        // 省流模式：不在播放时机拉封面。已落盘的（peek 命中）照常返回，只是不再新下。
+        if (dataSaverEnabled()) return null
         return withContext(Dispatchers.IO) {
             gate.withPermit {
                 peek(key) ?: download(key)

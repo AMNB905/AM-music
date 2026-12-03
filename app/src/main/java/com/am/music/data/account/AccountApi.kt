@@ -273,6 +273,16 @@ class AccountApi {
             ).getJSONObject("room"),
         )
 
+    /** 0.7.33：房主切换「强制跟听」（服务端仅房主可改）。 */
+    suspend fun listenForceFollow(token: String, code: String, force: Boolean): ListenRoom =
+        ListenRoom.fromJson(
+            postJson(
+                "$ENDPOINT?action=listen-forcefollow",
+                JSONObject().put("code", code).put("force", force),
+                token,
+            ).getJSONObject("room"),
+        )
+
     suspend fun listenInvite(token: String, code: String, username: String) {
         postJson(
             "$ENDPOINT?action=listen-invite",
@@ -459,6 +469,8 @@ data class ListenRoom(
     val playing: Boolean,
     val pushedAtMs: Long,
     val revision: Int,
+    /** 0.7.33：房主开启的强制跟听；成员本地 follow 被锁定为 true。 */
+    val forceFollow: Boolean = false,
 ) {
     /** 服务端 songKey（"id|source"）：拖动排序回传用。 */
     fun queueKeyAt(index: Int): String {
@@ -500,6 +512,7 @@ data class ListenRoom(
                 playing = o.optBoolean("playing"),
                 pushedAtMs = o.optLong("pushedAtMs"),
                 revision = o.optInt("revision"),
+                forceFollow = o.optBoolean("forceFollow"),
             )
         }
     }

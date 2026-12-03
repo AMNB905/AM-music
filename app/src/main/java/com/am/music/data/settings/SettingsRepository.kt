@@ -67,6 +67,13 @@ class SettingsRepository(context: Context) {
     private val _favoritesNewestFirst = MutableStateFlow(prefs.getBoolean(KEY_FAVORITES_NEWEST_FIRST, true))
     val favoritesNewestFirst: StateFlow<Boolean> = _favoritesNewestFirst.asStateFlow()
 
+    /**
+     * 0.7.33 省流模式：开启后不主动加载任何在线图片（封面/头像/横幅全部空着），
+     * 本地文件图片不受影响；音频流照常。Coil 全局拦截器 + CoverCache 预热双闸。
+     */
+    private val _dataSaver = MutableStateFlow(prefs.getBoolean(KEY_DATA_SAVER, false))
+    val dataSaver: StateFlow<Boolean> = _dataSaver.asStateFlow()
+
     /** 播放服务在建播放器时要同步读一次当前值。 */
     val mixWithOthersValue: Boolean
         get() = _mixWithOthers.value
@@ -126,6 +133,11 @@ class SettingsRepository(context: Context) {
         prefs.edit().putBoolean(KEY_PLAYLIST_NEWEST_FIRST, value).apply()
     }
 
+    fun setDataSaver(value: Boolean) {
+        _dataSaver.value = value
+        prefs.edit().putBoolean(KEY_DATA_SAVER, value).apply()
+    }
+
     private companion object {
         const val KEY_QUALITY = "audio_quality"
         const val KEY_THEME = "theme_mode"
@@ -133,6 +145,7 @@ class SettingsRepository(context: Context) {
         const val KEY_HIDE_ISLAND = "hide_system_media_island"
         const val KEY_PLAYLIST_NEWEST_FIRST = "playlist_newest_first"
         const val KEY_FAVORITES_NEWEST_FIRST = "favorites_newest_first"
+        const val KEY_DATA_SAVER = "data_saver"
         const val KEY_ACCENT = "theme_accent"
     }
 }
