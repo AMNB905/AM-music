@@ -129,9 +129,13 @@ class AccountManager(
         return Result.success(session.user)
     }
 
+    /** 0.7.34：登出钩子（AppContainer 注入，用于登出即暂停播放）。 */
+    var onLogout: (() -> Unit)? = null
+
     suspend fun logout() {
         token()?.let { api.logout(it) }
         clearSession()
+        onLogout?.invoke()
     }
 
     /**

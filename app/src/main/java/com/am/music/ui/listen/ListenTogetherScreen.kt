@@ -693,13 +693,9 @@ private fun RoomView(
                                 if (playingRoomSong) {
                                     container.playbackManager.togglePlayPause()
                                 } else {
-                                    // 没在放房间的歌：登录态走服务端切歌（全员对齐）；
-                                    // 未登录（旧房间缓存残留）直接本地起播，不再静默失败
+                                    // 未登录禁止播放；登录态走服务端切歌（全员对齐）
                                     if (container.accountManager.session.value == null) {
-                                        container.playbackManager.playContext(
-                                            room.queue.ifEmpty { listOf(song) },
-                                            room.queueIndex,
-                                        )
+                                        onMessage("登录后才能播放歌曲")
                                     } else {
                                         scope.launch { runCatching { container.accountManager.listenSkip(room.code, room.queueIndex) } }
                                     }
@@ -1005,10 +1001,9 @@ private fun QueueSection(
                         )
                         .pressFeedback(scale = 1f, dim = 0.05f)
                         .clickable {
-                            // 点播：登录态先推服务端（别人下一轮跟上），本地也立刻切；
-                            // 未登录兜底：只本地切过去，不装作同步成功
+                            // 未登录禁止播放；登录态先推服务端（别人下一轮跟上），本地也立刻切
                             if (container.accountManager.session.value == null) {
-                                container.playbackManager.playContext(room.queue, index)
+                                onMessage("登录后才能播放歌曲")
                             } else {
                                 scope.launch {
                                     runCatching { container.accountManager.listenSkip(room.code, index) }

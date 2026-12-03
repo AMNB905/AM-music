@@ -212,7 +212,14 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
      * [anchor] 是已经签好直链的那一首（调用方通常已经解析过，避免再等一次）。
      * 列表里的其它曲目可以没有地址，需要时再签——队列因此一开始就是完整的。
      */
+    /**
+     * 0.7.34 播放闸：返回非空字符串 = 拦截本次播放并 toast 提示（未登录禁止播放）。
+     * 由 AppContainer 注入；null/返回 null 表示放行。
+     */
+    var playGate: (() -> String?)? = null
+
     fun playContext(songs: List<Song>, index: Int, anchor: Song? = null) {
+        playGate?.invoke()?.let { PlaybackNotice.brief(it); return }
         if (songs.isEmpty()) return
         val safeIndex = index.coerceIn(0, songs.lastIndex)
         // 队列里同一首只能有一行：两条相同 key 会让队列列表炸 key 冲突，拖动也会指错行
@@ -440,6 +447,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
     fun playAt(index: Int) {
         if (index !in virtual.indices) return
+        playGate?.invoke()?.let { PlaybackNotice.brief(it); return }
         if (index == vIndex) {
             controller?.seekTo(0L)
             controller?.play()
@@ -529,6 +537,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             wantPlaying = false
             pauseWithFade(connected)
         } else {
+            // 未登录禁止播放：暂停/停止随时可以，但继续播要过闸
+            playGate?.invoke()?.let { PlaybackNotice.brief(it); return }
             wantPlaying = true
             // 顺序播放停在结尾时按播放 = 重放这一首，而不是「按了没反应」
             if (connected.playbackState == Player.STATE_ENDED) connected.seekTo(0L)
@@ -542,6 +552,13 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
      */
     fun pauseForSleepTimer() {
         val connected = controller ?: return
+        if (connected.isPlaying) pauseWithFade(connected) else runCatching { connected.pause() }
+    }
+
+    /** 0.7.34：登出即暂停（未登录不可播放，退出登录时不让声音继续）。 */
+    fun pauseNow() {
+        val connected = controller ?: return
+        wantPlaying = false
         if (connected.isPlaying) pauseWithFade(connected) else runCatching { connected.pause() }
     }
 

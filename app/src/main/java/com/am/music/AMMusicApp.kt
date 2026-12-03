@@ -137,6 +137,13 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
             onlineMusicRepository.freshStreamUrl(song)
         }
 
+        // 0.7.34 未登录禁止播放：所有起播/切歌/继续播都要过这道闸；
+        // 登出时立刻暂停，不让声音在登出后继续。
+        playbackManager.playGate = {
+            if (accountManager.session.value == null) "登录后才能播放歌曲" else null
+        }
+        accountManager.onLogout = { playbackManager.pauseNow() }
+
         // 队列补料：离队尾只剩几首时，从「当前播放上下文」里按序签下几首追加进队列。
         // 700 首的歌单不会一次性解析，也不会因为用户切歌就断掉补给。
         playbackManager.queueResolver = { song ->
