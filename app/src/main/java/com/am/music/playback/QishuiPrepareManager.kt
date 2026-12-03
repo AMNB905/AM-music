@@ -50,9 +50,9 @@ class QishuiPrepareManager(context: Context) {
         if (song.platform != OnlinePlatform.QISHUI) return null
         val final = fileFor(song)
         if (final.exists() && final.length() > 0) return songAt(song, final)
-        return runCatching { mutex.withLock { prepare(song, url, keyHex, final) } }
-            .getOrNull()
-            ?.also { update(song.key, 1f, "解密完成") }
+        // 成功后不再回写 100% 状态：prepare 的 finally 已经清掉等待卡，
+        // 这里再 update 会把「解密完成 100%」永久留在 states 里，播放页卡片关不掉
+        return runCatching { mutex.withLock { prepare(song, url, keyHex, final) } }.getOrNull()
     }
 
     private suspend fun prepare(song: Song, url: String, keyHex: String, final: File): Song? =
