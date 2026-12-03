@@ -1,11 +1,11 @@
 {
   "latest": {
-    "code": 145,
-    "name": "0.7.32",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.32/AMMusic-0.7.32.apk",
-    "notes": "一起听页全新排版：正在播放大卡、成员头像横排、房主徽标；房主可上一首/下一首切歌；加歌支持从歌单多选；修复汽水解密完成后解密卡不消失。",
-    "asset": "AMMusic-0.7.32.apk",
-    "size": 3034725
+    "code": 146,
+    "name": "0.7.33",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.33/Nova-0.7.33.apk",
+    "notes": "全新品牌 Nova + 圆角图标；一起听新增强制跟听（房主锁定全员）；修复从歌单加歌列表为空；未登录也能正常播放；新增省流模式（不加载在线图片）；搜索结果支持按音源筛选。",
+    "asset": "Nova-0.7.33.apk",
+    "size": 3067885
   },
   "force": {
     "belowCode": 29,
