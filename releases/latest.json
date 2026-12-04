@@ -1,10 +1,10 @@
 {
   "latest": {
-    "code": 148,
-    "name": "0.7.35",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.35/Nova-0.7.35.apk",
-    "notes": "社交补齐：账户页听歌成就（徽章墙/常听歌手/最常循环）、他人主页（统计/公开歌单/最近在听/访客墙/点赞）、消息中心与私聊（分享歌曲）、一起听房内聊天与持久化邀请。",
-    "asset": "Nova-0.7.35.apk",
+    "code": 149,
+    "name": "0.7.36",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.36/Nova-0.7.36.apk",
+    "notes": "修复波点音源搜索结果为空：搜索参数对齐 Go 版后端（keyword/size），并兼容老参数；波点的歌已在搜索结果里正常出现、可播放与取歌词。",
+    "asset": "Nova-0.7.36.apk",
     "size": 3157997
   },
   "force": {
