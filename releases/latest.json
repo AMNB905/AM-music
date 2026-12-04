@@ -1,11 +1,11 @@
 {
   "latest": {
-    "code": 147,
-    "name": "0.7.34",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.34/Nova-0.7.34.apk",
-    "notes": "未登录禁止播放：点歌/切歌/继续播提示登录；退出登录立即暂停；一起听未登录点歌提示登录。",
-    "asset": "Nova-0.7.34.apk",
-    "size": 3067885
+    "code": 148,
+    "name": "0.7.35",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.35/Nova-0.7.35.apk",
+    "notes": "社交补齐：账户页听歌成就（徽章墙/常听歌手/最常循环）、他人主页（统计/公开歌单/最近在听/访客墙/点赞）、消息中心与私聊（分享歌曲）、一起听房内聊天与持久化邀请。",
+    "asset": "Nova-0.7.35.apk",
+    "size": 3157997
   },
   "force": {
     "belowCode": 29,
