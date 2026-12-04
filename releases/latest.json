@@ -1,10 +1,10 @@
 {
   "latest": {
-    "code": 149,
-    "name": "0.7.36",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.36/Nova-0.7.36.apk",
-    "notes": "修复波点音源搜索结果为空：搜索参数对齐 Go 版后端（keyword/size），并兼容老参数；波点的歌已在搜索结果里正常出现、可播放与取歌词。",
-    "asset": "Nova-0.7.36.apk",
+    "code": 150,
+    "name": "0.7.37",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.37/Nova-0.7.37.apk",
+    "notes": "小播放器与底部导航只在内容列表页出现：账户、好友、一起听、消息、私聊、他人主页、歌词缓存这些二级页不再被浮岛遮挡；新增「正在听」状态上报（他人主页可见）、60 秒在线心跳（最近上线）、听歌时长与播放次数记录。",
+    "asset": "Nova-0.7.37.apk",
     "size": 3157997
   },
   "force": {
