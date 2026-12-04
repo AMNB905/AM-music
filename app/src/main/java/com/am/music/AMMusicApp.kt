@@ -124,6 +124,17 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
     /** 新手引导：看过没 + 设置页「再看一次」的信号。 */
     val onboardingRepository = OnboardingRepository(context)
 
+    /**
+     * 播放侧上报（0.7.37）：当前在听 / 在线心跳 / 听歌时长。
+     * 只读播放状态 + 调账户接口，播放内核和账户层都不用为它改。
+     */
+    val listeningReporter = com.am.music.data.account.ListeningReporter(
+        playbackManager = playbackManager,
+        accounts = accountManager,
+        lyricsRepository = lyricsRepository,
+        scope = appScope,
+    )
+
     /** 定时关闭：到点让播放器走同一条 240ms 渐隐暂停曲线；另有系统闹钟兜底（见 SleepTimerReceiver）。 */
     val sleepTimer = com.am.music.playback.SleepTimer(
         context = context,
@@ -181,6 +192,9 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
 
         // 账户启动校验：token 有效就心跳续期并后台同步一次；过期静默退回未登录
         accountManager.validateAndSyncOnStart()
+
+        // 在听状态 / 在线心跳 / 听歌时长三条上报：进程级常驻，播放状态一变就自己记账
+        listeningReporter.start()
 
         // 音频缓存从 cacheDir 搬到 filesDir 之后，旧目录里那份既读不到也占着空间，一次性收掉。
         // 只在启动时做一次：SimpleCache 还没碰过旧目录，删它是安全的。

@@ -140,6 +140,33 @@ private val MINI_PLAYER_HEIGHT = 62.dp
 /** 浮岛离屏幕底边的留白，以及小播放器与浮岛之间的缝。 */
 private val BOTTOM_GAP = 10.dp
 
+/**
+ * 底部浮岛（小播放器 + 导航胶囊）整块让位的页面。
+ *
+ * 只有「内容列表」页才该挂着浮岛：在线 / 榜单 / 本地 / 歌单 / 设置，以及它们下面
+ * 收藏、最近、歌单详情、歌单加歌这些从列表点进去的浏览页——这些页里随时切歌是刚需。
+ *
+ * 反过来，下面这些页面整屏都是自己的东西，浮岛一浮上来就会盖住它们自己的底栏、
+ * 输入框或者主按钮：
+ *  · 沉浸页：播放页 / 播放队列 / 听歌识曲；
+ *  · 账户与社交：账户页 / 好友 / 一起听 / 消息中心 / 私聊 / 他人主页；
+ *  · 工具页：歌词缓存。
+ * 路由一律按 `Screen` 里的模板串比较，带参数的页（chat/{username}、profile/{username}）
+ * 在返回栈里也是模板串，所以直接比对即可。
+ */
+private val BOTTOM_BARS_HIDDEN_ROUTES = setOf(
+    Screen.Player.route,
+    Screen.Queue.route,
+    Screen.Recognize.route,
+    Screen.Account.route,
+    Screen.Friends.route,
+    Screen.ListenTogether.route,
+    Screen.Messages.route,
+    Screen.Chat.route,
+    Screen.UserProfile.route,
+    Screen.LyricsCache.route,
+)
+
 @Composable
 fun AMMusicRoot(container: AppContainer) {
     val context = LocalContext.current
@@ -282,12 +309,15 @@ fun AMMusicRoot(container: AppContainer) {
     // 底部这一层（小播放器 + 导航栏）不再是「占位」，而是**浮在内容之上**的浮岛：
     // 页面内容一直画到屏幕底边，滚动时从浮岛下面穿过去。页面自己按
     // LocalBottomBarInset 留出底部内边距，保证最后几行还能滑出来。
-    val showBottomBars = currentRoute != Screen.Player.route &&
-        currentRoute != Screen.Queue.route &&
-        currentRoute != Screen.Recognize.route
+    // 浮岛只在内容列表页挂出来；二级页/沉浸页（账户、好友、一起听、消息、私聊、
+    // 他人主页、歌词缓存、播放页/队列/识曲）它们自己画满整屏，浮岛一出现就是遮挡。
+    val showBottomBars = currentRoute != null && currentRoute !in BOTTOM_BARS_HIDDEN_ROUTES
     val hasMiniPlayer = playbackState.currentSong != null
     val bottomInset = NAV_BAR_HEIGHT + BOTTOM_GAP + navigationBarBottomPadding() +
         if (hasMiniPlayer) MINI_PLAYER_HEIGHT + BOTTOM_GAP else 0.dp
+    // 浮岛收起后，页面内容要一直画到屏幕底边，但最后一行/最后一个按钮不能压在手势条上，
+    // 留一条「系统手势条 + 一点点缝」的兜底，比直接归零安全。
+    val collapsedBottomInset = navigationBarBottomPadding() + BOTTOM_GAP
     val preparing by PlaybackPending.song.collectAsStateWithLifecycle()
     // 播放链路的回执（缓存不完整 / 直链失效 / 正在重连），过几秒自己消失
     val notice by PlaybackNotice.message.collectAsStateWithLifecycle()
@@ -361,7 +391,7 @@ fun AMMusicRoot(container: AppContainer) {
         // CompositionLocal 必须罩住 ModalNavigationDrawer 本身：drawerContent 是在外层
         // 组合的，罩在内部的话抽屉里读不到 LocalDrawerClose（关闭按钮点了没反应）
         CompositionLocalProvider(
-            LocalBottomBarInset provides if (showBottomBars) bottomInset else 0.dp,
+            LocalBottomBarInset provides if (showBottomBars) bottomInset else collapsedBottomInset,
             LocalDrawerOpen provides { drawerScope.launch { drawerState.open() } },
             LocalDrawerClose provides { drawerScope.launch { drawerState.close() } },
         ) {

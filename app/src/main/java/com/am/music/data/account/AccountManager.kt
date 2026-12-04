@@ -321,6 +321,36 @@ class AccountManager(
 
     suspend fun setHistoryVisibility(on: Boolean): Result<Unit> = guarded { api.setHistoryVisibility(it, on) }
 
+    // ── 在听状态 / 心跳 / 听歌时长（0.7.37） ────────────────
+
+    /**
+     * 推一次「当前在听」。歌曲是 [songJson]（服务端 song JSON），
+     * [lyric] 传当前高亮行，没歌词就空串。
+     * 这是锦上添花的上报，失败不抛给播放链路，只在结果里给个 false。
+     */
+    suspend fun pushListeningStatus(
+        text: String,
+        cover: String,
+        songJson: JSONObject?,
+        lyric: String,
+    ): Boolean = guarded { api.updateStatus(it, text, cover, songJson, lyric) }
+        .onSuccess { saveUser(it) }
+        .isSuccess
+
+    /** 在线心跳：60 秒一次，服务端刷新 last_active（他人主页的「x 分钟前在线」）。 */
+    suspend fun heartbeat(): Boolean = guarded { api.heartbeat(it) }.isSuccess
+
+    /**
+     * 听歌记录：会话累计听满 20 秒记一条 listen，整首播完再记一条 complete。
+     * [listenSec] 是本次新增的秒数，服务端会累到「听歌时长」上。
+     */
+    suspend fun recordHistory(song: Song, listenSec: Long, completed: Boolean): Boolean {
+        val payload = CloudLibraryCodec.songToJson(song).apply {
+            put("listenSec", listenSec.coerceAtLeast(0L))
+        }
+        return guarded { api.recordHistory(it, listOf(payload), completed) }.isSuccess
+    }
+
     /** 房内聊天：发一条（房内成员）。 */
     suspend fun sendRoomChat(code: String, text: String): Result<RoomChatMessage> =
         guarded { api.sendRoomChat(it, code, text) }

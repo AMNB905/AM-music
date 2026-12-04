@@ -79,6 +79,29 @@ class AccountApi {
     }
 
     /**
+     * 当前在听（0.7.37）：把「正在听《歌名》- 歌手」+ 封面 + 曲目 + 当前歌词行推给服务端，
+     * 他人主页 / 好友列表里的「正在听」就是它。
+     *
+     * 服务端把文案卡在 40 字、歌词卡在 100 字，超了直接 400，所以这里先截好再发；
+     * 曲目按服务端 song JSON 序列化成字符串（`statusSong`），空串表示「已经没在听」。
+     */
+    suspend fun updateStatus(
+        token: String,
+        text: String,
+        cover: String,
+        song: JSONObject?,
+        lyric: String,
+    ): AccountUser {
+        val body = JSONObject()
+            .put("statusText", text.take(40))
+            .put("statusCover", cover)
+            .put("statusSong", song?.toString() ?: "")
+            .put("statusLyric", lyric.take(100))
+        val json = postJson("$ENDPOINT?action=status", body, token)
+        return AccountUser.fromJson(json.optJSONObject("user") ?: JSONObject())
+    }
+
+    /**
      * 云库同步：把本地序列化好的 library JSON 交给服务端合并，拿回合并结果。
      *
      * `libraryPayload` 由 [CloudLibraryCodec.toServerJson] 产出，服务端会与云端
@@ -451,6 +474,24 @@ class AccountApi {
     /** 听歌成就公开开关（仅本人）。 */
     suspend fun setHistoryVisibility(token: String, on: Boolean) {
         postJson("$ENDPOINT?action=history-visibility", JSONObject().put("on", on), token)
+    }
+
+    /**
+     * 听歌记录上报（0.7.37）：一次一批，服务端按 songKey（source:id）折叠。
+     *
+     * `songs` 每项是服务端 song JSON，额外带 `listenSec` = 本次会话新增的收听秒数，
+     * 「累计听歌时长」就是这么长起来的；`completed = true` 表示整首播完，
+     * 服务端把该曲的播放次数 +1（其余一律按 listen 记，不清零次数）。
+     */
+    suspend fun recordHistory(
+        token: String,
+        songs: List<JSONObject>,
+        completed: Boolean,
+    ): JSONObject {
+        val body = JSONObject()
+            .put("songs", JSONArray().apply { songs.forEach { put(it) } })
+            .put("type", if (completed) "complete" else "listen")
+        return postJson("$ENDPOINT?action=history-record", body, token)
     }
 
     // ── 一起听房内聊天 ──────────────────────────────────────
