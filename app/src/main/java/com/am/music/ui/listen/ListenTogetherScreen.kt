@@ -108,6 +108,7 @@ import kotlin.math.abs
 fun ListenTogetherScreen(
     container: AppContainer,
     onBack: () -> Unit,
+    onOpenProfile: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -121,6 +122,7 @@ fun ListenTogetherScreen(
     var follow by remember { mutableStateOf(true) }
     var showInvite by remember { mutableStateOf(false) }
     var showAddSong by remember { mutableStateOf(false) }
+    var showChat by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         container.accountManager.listenRoom.collect { latest ->
@@ -232,6 +234,8 @@ fun ListenTogetherScreen(
             },
             onInviteFriends = { showInvite = true },
             onAddSong = { showAddSong = true },
+            onOpenChat = { showChat = true },
+            onOpenProfile = onOpenProfile,
         )
         }
     }
@@ -240,6 +244,7 @@ fun ListenTogetherScreen(
         InviteFriendsDialog(
             container = container,
             code = current.code,
+            roomName = current.name,
             onDismiss = { showInvite = false },
             onMessage = { message = it },
         )
@@ -250,6 +255,14 @@ fun ListenTogetherScreen(
             code = current.code,
             onDismiss = { showAddSong = false },
             onMessage = { message = it },
+        )
+    }
+
+    if (showChat && current != null) {
+        RoomChatSheet(
+            container = container,
+            room = current,
+            onDismiss = { showChat = false },
         )
     }
 
@@ -472,6 +485,8 @@ private fun RoomView(
     onLeave: () -> Unit,
     onInviteFriends: () -> Unit,
     onAddSong: () -> Unit,
+    onOpenChat: () -> Unit,
+    onOpenProfile: (String) -> Unit,
 ) {
     val playback by container.playbackManager.state.collectAsState()
     val clipboard = LocalClipboardManager.current
@@ -513,6 +528,17 @@ private fun RoomView(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            TextButton(onClick = onOpenChat) {
+                Text("聊天")
+                if (room.chat.isNotEmpty()) {
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = room.chat.size.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             TextButton(onClick = { clipboard.setText(AnnotatedString(room.code)) }) { Text("复制码") }
             TextButton(onClick = onLeave) { Text("退出", color = MaterialTheme.colorScheme.error) }
@@ -794,7 +820,11 @@ private fun RoomView(
             modifier = Modifier.padding(top = 8.dp),
         ) {
             itemsIndexed(room.members, key = { _, it -> it.id }) { _, member ->
-                MemberChip(member, isHost = member.id == room.hostUid)
+                MemberChip(
+                    member = member,
+                    isHost = member.id == room.hostUid,
+                    onClick = { if (member.username.isNotBlank()) onOpenProfile(member.username) },
+                )
             }
         }
 
@@ -865,10 +895,11 @@ private fun PlayingBars(color: Color) {
 }
 
 @Composable
-private fun MemberChip(member: UserSummary, isHost: Boolean) {
+private fun MemberChip(member: UserSummary, isHost: Boolean, onClick: () -> Unit = {}) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1086,6 +1117,7 @@ private fun QueueSection(
 private fun InviteFriendsDialog(
     container: AppContainer,
     code: String,
+    roomName: String = "",
     onDismiss: () -> Unit,
     onMessage: (String?) -> Unit,
 ) {
@@ -1121,7 +1153,7 @@ private fun InviteFriendsDialog(
                             val done = friend.username in invited
                             TextButton(enabled = !done, onClick = {
                                 scope.launch {
-                                    runCatching { container.accountManager.listenInvite(code, friend.username) }
+                                    runCatching { container.accountManager.listenInvite(code, friend.username, roomName) }
                                         .onSuccess {
                                             invited = invited + friend.username
                                             onMessage("已邀请 ${friend.displayName}")

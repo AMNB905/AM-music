@@ -12,6 +12,14 @@ sealed class Screen(val route: String) {
     data object Friends : Screen("friends")
     data object ListenTogether : Screen("listen-together")
     data object Recognize : Screen("recognize")
+    data object Messages : Screen("messages")
+    /** 他人主页：username 是唯一稳定的对外标识（uid 不暴露给客户端路由）。 */
+    data object UserProfile : Screen("profile/{username}") {
+        fun routeFor(username: String) = "profile/${android.net.Uri.encode(username)}"
+    }
+    data object Chat : Screen("chat/{username}") {
+        fun routeFor(username: String) = "chat/${android.net.Uri.encode(username)}"
+    }
     data object Favorites : Screen("favorites")
     data object Recent : Screen("recent")
     data object LyricsCache : Screen("lyrics-cache")

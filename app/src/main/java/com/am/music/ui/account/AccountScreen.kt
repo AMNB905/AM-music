@@ -66,6 +66,8 @@ import kotlinx.coroutines.launch
 fun AccountScreen(
     container: AppContainer,
     onBack: () -> Unit,
+    onOpenProfile: (String) -> Unit = {},
+    onOpenMessages: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -166,6 +168,8 @@ fun AccountScreen(
                 onEditingBioChange = { editingBio = it },
                 message = message,
                 onMessage = { message = it },
+                onOpenProfile = onOpenProfile,
+                onOpenMessages = onOpenMessages,
             )
         }
 
@@ -267,6 +271,8 @@ private fun ProfileSection(
     onEditingBioChange: (Boolean) -> Unit,
     message: String?,
     onMessage: (String?) -> Unit,
+    onOpenProfile: (String) -> Unit,
+    onOpenMessages: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var editDraft by rememberSaveable { mutableStateOf("") }
@@ -370,6 +376,19 @@ private fun ProfileSection(
             StatCell("歌单", user.playlistsCount)
             StatCell("好友", user.friendsCount)
         }
+
+        Spacer(Modifier.height(12.dp))
+
+        // 社交入口：看自己主页（别人看到的视角）/ 进消息
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { onOpenProfile(user.username) }) { Text("我的主页") }
+            TextButton(onClick = onOpenMessages) { Text("消息") }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        // 听歌成就（profile-stats：累计播放/时长/徽章/常听歌手/单曲循环）
+        AchievementSection(container = container)
 
         Spacer(Modifier.height(12.dp))
 

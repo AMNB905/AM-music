@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -72,6 +73,7 @@ import com.am.music.ui.components.MotionIconButton
 import com.am.music.ui.components.SleepTimerDialog
 import com.am.music.ui.components.AmAlertDialog
 import com.am.music.ui.onboarding.OnboardingSignals
+import com.am.music.ui.social.ShareSongSheet
 import com.am.music.ui.theme.Motion
 import com.am.music.ui.theme.pressFeedback
 import kotlinx.coroutines.launch
@@ -106,6 +108,8 @@ fun PlayerScreen(
     var clearScreen by rememberSaveable { mutableStateOf(false) }
     // 顶栏「更多」：收藏 / 清屏 / 倍速 / 定时关闭都从这里进（队列交给播放条右侧那个图标）
     var showMenu by remember { mutableStateOf(false) }
+    // 分享给好友：菜单里点开后弹出好友列表（选人即发歌卡）
+    var showShare by remember { mutableStateOf(false) }
     // 定时关闭：睡前在播放页就能设，不用退出去翻设置
     var showSleepDialog by remember { mutableStateOf(false) }
     // 倍速改成「选一档」：只循环点的话，想要 0.75 得转一圈，还不知道下一档是什么
@@ -152,6 +156,14 @@ fun PlayerScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importLyrics(uri)
+    }
+
+    if (showShare && song != null) {
+        ShareSongSheet(
+            container = container,
+            song = song,
+            onDismiss = { showShare = false },
+        )
     }
 
     if (showSpeedDialog) {
@@ -232,6 +244,7 @@ fun PlayerScreen(
                 sleepRemainingSeconds = sleepRemaining,
                 onOpenSpeedPicker = { showSpeedDialog = true },
                 onOpenSleepTimer = { showSleepDialog = true },
+                onShareToFriend = { showShare = true },
                 menuExpanded = showMenu,
                 onMenuExpandedChange = { showMenu = it },
             )
@@ -418,6 +431,7 @@ private fun PlayerTopBar(
     sleepRemainingSeconds: Long,
     onOpenSpeedPicker: () -> Unit,
     onOpenSleepTimer: () -> Unit,
+    onShareToFriend: () -> Unit,
     menuExpanded: Boolean,
     onMenuExpandedChange: (Boolean) -> Unit,
 ) {
@@ -472,6 +486,16 @@ private fun PlayerTopBar(
                         onClick = {
                             onToggleFavorite()
                             onMenuExpandedChange(false)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("分享给好友") },
+                        leadingIcon = {
+                            Icon(Icons.Default.MusicNote, contentDescription = null)
+                        },
+                        onClick = {
+                            onMenuExpandedChange(false)
+                            onShareToFriend()
                         },
                     )
                     DropdownMenuItem(

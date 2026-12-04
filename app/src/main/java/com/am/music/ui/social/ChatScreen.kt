@@ -1,0 +1,427 @@
+package com.am.music.ui.social
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.am.music.AppContainer
+import com.am.music.data.account.PrivateChatMessage
+import com.am.music.data.model.Song
+import com.am.music.ui.components.MotionIconButton
+import com.am.music.ui.components.statusBarTopPadding
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * 好友私聊（0.7.35）。
+ *
+ * 服务端契约是 PHP 版 chat-* 的（老 messages 目录原样读写）：
+ * 进页拉最近 30 条并标记已读，之后每 4 秒轻量轮询新消息；往上翻按 before 游标加载历史。
+ * 输入框右侧的「♫」把**正在播放的那首**作为 song 字段分享出去。
+ */
+@Composable
+fun ChatScreen(
+    container: AppContainer,
+    username: String,
+    onBack: () -> Unit,
+    onOpenProfile: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val playback by container.playbackManager.state.collectAsStateWithLifecycle()
+
+    var messages by remember(username) { mutableStateOf<List<PrivateChatMessage>>(emptyList()) }
+    var peerName by remember(username) { mutableStateOf(username) }
+    var peerAvatar by remember(username) { mutableStateOf("") }
+    var input by remember(username) { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var loadingOlder by remember { mutableStateOf(false) }
+    var hasMore by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val listState = rememberLazyListState()
+    val myId = container.accountManager.session.value?.id.orEmpty()
+
+    suspend fun reloadLatest() {
+        container.accountManager.chatHistory(username, before = 0L, limit = 30)
+            .onSuccess { page ->
+                peerName = page.peer?.displayName ?: username
+                peerAvatar = page.peer?.avatar.orEmpty()
+                val merged = (messages + page.items)
+                    .distinctBy { it.ts to it.text }
+                    .sortedBy { it.ts }
+                messages = merged
+                error = null
+            }
+            .onFailure { error = "消息加载失败，检查网络后重试" }
+    }
+
+    LaunchedEffect(username) {
+        messages = emptyList()
+        reloadLatest()
+        container.accountManager.markChatRead(username)
+    }
+
+    // 轻量轮询：4 秒拉一次最新 30 条（与 PHP 版轮询口径一致，省流量）
+    LaunchedEffect(username) {
+        while (true) {
+            delay(4_000)
+            container.accountManager.chatHistory(username, before = 0L, limit = 30).onSuccess { page ->
+                peerName = page.peer?.displayName ?: peerName
+                peerAvatar = page.peer?.avatar.orEmpty()
+                val merged = (messages + page.items)
+                    .distinctBy { it.ts to it.text }
+                    .sortedBy { it.ts }
+                if (merged.size != messages.size) {
+                    messages = merged
+                    container.accountManager.markChatRead(username)
+                }
+            }
+        }
+    }
+
+    // 滚到顶部时往前翻历史
+    // 列表是 reverseLayout（0 在底部=最新），所以「翻到顶」是可见项末尾逼近 items 末尾
+    LaunchedEffect(listState, messages.size) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: 0) to messages.size
+        }
+            .collect { (lastVisible, total) ->
+                val oldest = messages.firstOrNull() ?: return@collect
+                if (total > 0 && lastVisible >= total - 1 && hasMore && !loadingOlder) {
+                    loadingOlder = true
+                    container.accountManager.chatHistory(username, before = oldest.ts, limit = 30)
+                        .onSuccess { page ->
+                            if (page.items.isEmpty()) {
+                                hasMore = false
+                            } else {
+                                messages = (page.items + messages)
+                                    .distinctBy { it.ts to it.text }
+                                    .sortedBy { it.ts }
+                            }
+                        }
+                    loadingOlder = false
+                }
+            }
+    }
+
+    // 新消息到达时贴到底部
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) listState.animateScrollToItem(0)
+    }
+
+    fun doSend(text: String, song: Song? = null) {
+        if (sending) return
+        val raw = text.trim()
+        if (raw.isEmpty() && song == null) return
+        scope.launch {
+            sending = true
+            container.accountManager.sendChat(username, raw, song)
+                .onSuccess {
+                    input = ""
+                    error = null
+                    reloadLatest()
+                }
+                .onFailure { error = it.message ?: "发送失败" }
+            sending = false
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        // 顶栏：头像 + 昵称（点进主页）
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 16.dp, top = statusBarTopPadding() + 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MotionIconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onOpenProfile(username) }
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(peerAvatar, peerName, 36.dp)
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = peerName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "点这里看主页",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        // 消息列表：reverseLayout + 反向数据，天然贴底
+        Box(Modifier.weight(1f)) {
+            if (messages.isEmpty()) {
+                Text(
+                    text = error ?: "和 ${peerName} 打个招呼吧",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
+                )
+            }
+            LazyColumn(
+                state = listState,
+                reverseLayout = true,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 16.dp,
+                    vertical = 12.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val ordered = messages.reversed()
+                items(ordered.size) { i ->
+                    val msg = ordered[i]
+                    MessageRow(
+                        message = msg,
+                        mine = msg.fromUid == myId,
+                        peerAvatar = peerAvatar,
+                        peerName = peerName,
+                        onPlaySong = { song ->
+                            container.playbackManager.playContext(listOf(song), 0)
+                        },
+                    )
+                }
+            }
+        }
+
+        // 输入区
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(start = 12.dp, end = 8.dp, bottom = 8.dp, top = 4.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            val nowSong = playback.currentSong
+            IconButton(
+                onClick = { nowSong?.let { doSend("", it) } },
+                enabled = nowSong != null && !sending,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MusicNote,
+                    contentDescription = "分享正在播放的歌曲",
+                    tint = if (nowSong != null) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                )
+            }
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it.take(500) },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("发消息…") },
+                maxLines = 4,
+                shape = RoundedCornerShape(18.dp),
+            )
+            IconButton(
+                onClick = { doSend(input) },
+                enabled = !sending && input.isNotBlank(),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "发送",
+                    tint = if (input.isNotBlank()) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageRow(
+    message: PrivateChatMessage,
+    mine: Boolean,
+    peerAvatar: String,
+    peerName: String,
+    onPlaySong: (Song) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        if (!mine) {
+            Avatar(peerAvatar, peerName, 28.dp)
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(
+            modifier = Modifier
+                .widthIn(max = 280.dp)
+                .clip(
+                    RoundedCornerShape(
+                        topStart = 16.dp,
+                        topEnd = 16.dp,
+                        bottomStart = if (mine) 16.dp else 4.dp,
+                        bottomEnd = if (mine) 4.dp else 16.dp,
+                    ),
+                )
+                .background(
+                    if (mine) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            val song = message.song
+            if (song != null) {
+                SongShareCard(song = song, mine = mine, onPlay = { onPlaySong(song) })
+                if (message.text.isNotBlank()) Spacer(Modifier.height(6.dp))
+            }
+            if (message.text.isNotBlank()) {
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = formatMessageClock(message.ts),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.align(Alignment.End),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SongShareCard(song: Song, mine: Boolean, onPlay: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (mine) MaterialTheme.colorScheme.surface.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onPlay)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (song.coverUrl != null) {
+            AsyncImage(
+                model = song.coverUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(6.dp)),
+            )
+            Spacer(Modifier.width(10.dp))
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.Black.copy(alpha = 0.06f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.MusicNote, contentDescription = null, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+        }
+        Column(Modifier.widthIn(max = 190.dp)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = song.artist,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.MusicNote,
+                contentDescription = "播放",
+                tint = MaterialTheme.colorScheme.onPrimary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+private fun formatMessageClock(ts: Long): String =
+    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+        .format(java.util.Date(ts * 1000))

@@ -320,6 +320,152 @@ class AccountApi {
         }
     }
 
+    // ── 私聊（PHP 版 chat-* 契约，Node 版本轮补齐） ─────────
+
+    /** 我的会话列表（按最后消息时间倒序，含未读数）。 */
+    suspend fun chatConversations(token: String): List<ChatConversation> {
+        val json = getJson("$ENDPOINT?action=chat-conversations", token)
+        val arr = json.optJSONArray("items") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(ChatConversation.fromJson(it)) }
+            }
+        }
+    }
+
+    /** 与某位好友的私聊历史（before=0 取最新 limit 条，返回按时间升序）。 */
+    suspend fun chatHistory(token: String, toUsername: String, before: Long = 0L, limit: Int = 30): ChatHistoryPage {
+        val body = JSONObject()
+            .put("toUsername", toUsername.trim().lowercase())
+            .put("before", before)
+            .put("limit", limit)
+        val json = postJson("$ENDPOINT?action=chat-history", body, token)
+        val peer = json.optJSONObject("peer")?.let { UserSummary.fromJson(it) }
+        val arr = json.optJSONArray("items") ?: JSONArray()
+        val items = buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(PrivateChatMessage.fromJson(it)) }
+            }
+        }
+        return ChatHistoryPage(peer = peer, items = items)
+    }
+
+    /** 发送私聊；[song] 非空时作为歌曲分享消息（服务端存 song 字段）。 */
+    suspend fun sendChat(
+        token: String,
+        toUsername: String,
+        text: String,
+        song: com.am.music.data.model.Song? = null,
+    ) {
+        val body = JSONObject()
+            .put("toUsername", toUsername.trim().lowercase())
+            .put("text", text.take(500))
+        if (song != null) body.put("song", CloudLibraryCodec.songToJson(song))
+        val json = postJson("$ENDPOINT?action=chat-send", body, token)
+        if (json.optInt("code", -1) != 0) throw AccountException(json.optString("message", "发送失败"))
+    }
+
+    /** 标记与某好友的会话已读。 */
+    suspend fun markChatRead(token: String, toUsername: String) {
+        postJson(
+            "$ENDPOINT?action=chat-read",
+            JSONObject().put("toUsername", toUsername.trim().lowercase()),
+            token,
+        )
+    }
+
+    // ── 一起听房间邀请（持久化，跨设备可见） ────────────────
+
+    suspend fun roomInvitations(token: String): List<RoomInvitation> {
+        val json = getJson("$ENDPOINT?action=room-invitations", token)
+        val arr = json.optJSONArray("items") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(RoomInvitation.fromJson(it)) }
+            }
+        }
+    }
+
+    suspend fun sendRoomInvite(token: String, username: String, roomId: String, roomName: String) {
+        val body = JSONObject()
+            .put("username", username.trim().lowercase())
+            .put("roomId", roomId)
+            .put("roomName", roomName.take(40))
+        val json = postJson("$ENDPOINT?action=room-invite", body, token)
+        if (json.optInt("code", -1) != 0) throw AccountException(json.optString("message", "邀请失败"))
+    }
+
+    suspend fun handleRoomInvite(token: String, inviteId: String, accept: Boolean) {
+        postJson(
+            "$ENDPOINT?action=room-invite-handle",
+            JSONObject().put("inviteId", inviteId).put("action", if (accept) "accept" else "expire"),
+            token,
+        )
+    }
+
+    // ── 公开主页 / 听歌成就 ────────────────────────────────
+
+    /** 他人公开主页（banner/统计/公开歌单/访客/最近在听开关）。token 可空（游客也能看）。 */
+    suspend fun publicProfile(username: String, token: String?): PublicProfile {
+        val json = getJson("$ENDPOINT?action=public-profile&username=${encode(username)}", token)
+        return PublicProfile.fromJson(json.optJSONObject("user") ?: JSONObject())
+    }
+
+    /** 记一次主页访问（未登录算游客）；返回对方累计访客数。 */
+    suspend fun visitProfile(username: String, token: String?): Int {
+        val json = postJson("$ENDPOINT?action=visit", JSONObject().put("username", username), token)
+        return json.optInt("visits")
+    }
+
+    /** 主页点赞开关；返回 (是否已赞, 点赞总数)。 */
+    suspend fun likeProfile(token: String, username: String): Pair<Boolean, Int> {
+        val json = postJson("$ENDPOINT?action=like", JSONObject().put("username", username), token)
+        return json.optBoolean("liked") to json.optInt("likes")
+    }
+
+    /** 我的听歌成就（完整统计 + 徽章 + Top 榜单）。 */
+    suspend fun profileStats(token: String): UserStats {
+        val json = getJson("$ENDPOINT?action=profile-stats", token)
+        return UserStats.fromJson(json)
+    }
+
+    /** 他人听歌成就（按对方 historyPublic 放行；关闭时 listen=null、badges 为空）。 */
+    suspend fun publicProfileStats(username: String): UserStats {
+        val json = getJson("$ENDPOINT?action=profile-stats-public&username=${encode(username)}", null)
+        return UserStats.fromJson(json)
+    }
+
+    /** 他人的最近在听（未公开时服务端 403，这里返回空表）。 */
+    suspend fun publicHistory(username: String, pageSize: Int = 20): List<PublicHistoryItem> {
+        val json = runCatching {
+            getJson("$ENDPOINT?action=history-public&username=${encode(username)}&pageSize=$pageSize", null)
+        }.getOrNull() ?: return emptyList()
+        val arr = json.optJSONArray("items") ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(PublicHistoryItem.fromJson(it)) }
+            }
+        }
+    }
+
+    /** 听歌成就公开开关（仅本人）。 */
+    suspend fun setHistoryVisibility(token: String, on: Boolean) {
+        postJson("$ENDPOINT?action=history-visibility", JSONObject().put("on", on), token)
+    }
+
+    // ── 一起听房内聊天 ──────────────────────────────────────
+
+    suspend fun sendRoomChat(token: String, code: String, text: String): RoomChatMessage {
+        val json = postJson(
+            "$ENDPOINT?action=listen-chat",
+            JSONObject().put("code", code).put("text", text.take(200)),
+            token,
+        )
+        if (json.optInt("code", -1) != 0) throw AccountException(json.optString("message", "发送失败"))
+        return json.optJSONObject("message")?.let { RoomChatMessage.fromJson(it) }
+            ?: RoomChatMessage("", "", "", "", text, System.currentTimeMillis() / 1000)
+    }
+
     // ── HTTP 底座 ───────────────────────────────────────────
 
     private fun getJson(url: String, token: String?): JSONObject =
@@ -471,6 +617,9 @@ data class ListenRoom(
     val revision: Int,
     /** 0.7.33：房主开启的强制跟听；成员本地 follow 被锁定为 true。 */
     val forceFollow: Boolean = false,
+    /** 0.7.35：房内聊天（最近 60 条，时间升序）。 */
+    val chat: List<RoomChatMessage> = emptyList(),
+    val chatSeq: Int = 0,
 ) {
     /** 服务端 songKey（"id|source"）：拖动排序回传用。 */
     fun queueKeyAt(index: Int): String {
@@ -513,6 +662,14 @@ data class ListenRoom(
                 pushedAtMs = o.optLong("pushedAtMs"),
                 revision = o.optInt("revision"),
                 forceFollow = o.optBoolean("forceFollow"),
+                chat = buildList {
+                    o.optJSONArray("chat")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            arr.optJSONObject(i)?.let { add(RoomChatMessage.fromJson(it)) }
+                        }
+                    }
+                },
+                chatSeq = o.optInt("chatSeq"),
             )
         }
     }
@@ -775,4 +932,391 @@ object CloudLibraryCodec {
             null
         }
     }
+}
+
+// ── 社交 / 成就模型（0.7.35） ──────────────────────────────
+
+/** 会话列表一行：对方概要 + 最后一条消息 + 未读数。 */
+data class ChatConversation(
+    val convId: String,
+    val peerUid: String,
+    val peerUsername: String,
+    val peerNickname: String,
+    val peerAvatar: String,
+    val lastText: String,
+    val lastTs: Long,
+    val unread: Int,
+    val online: Boolean,
+) {
+    val displayName: String get() = peerNickname.ifBlank { peerUsername }
+
+    companion object {
+        fun fromJson(o: JSONObject): ChatConversation = ChatConversation(
+            convId = o.optString("convId"),
+            peerUid = o.optString("peerUid"),
+            peerUsername = o.optString("peerUsername"),
+            peerNickname = o.optString("peerNickname").ifBlank { o.optString("peerUsername") },
+            peerAvatar = o.optString("peerAvatar"),
+            lastText = o.optString("lastText"),
+            lastTs = o.optLong("lastTs"),
+            unread = o.optInt("unread"),
+            online = o.optBoolean("online"),
+        )
+    }
+}
+
+/** 一条私聊消息（song 非空 = 歌曲分享）。 */
+data class PrivateChatMessage(
+    val fromUid: String,
+    val toUid: String,
+    val fromName: String,
+    val fromAvatar: String,
+    val text: String,
+    val ts: Long,
+    val song: com.am.music.data.model.Song? = null,
+) {
+    companion object {
+        fun fromJson(o: JSONObject): PrivateChatMessage = PrivateChatMessage(
+            fromUid = o.optString("fromUid"),
+            toUid = o.optString("toUid"),
+            fromName = o.optString("fromName"),
+            fromAvatar = o.optString("fromAvatar"),
+            text = o.optString("text"),
+            ts = o.optLong("ts"),
+            song = o.optJSONObject("song")?.let { CloudLibraryCodec.songFromJson(it) },
+        )
+    }
+}
+
+data class ChatHistoryPage(
+    val peer: UserSummary?,
+    val items: List<PrivateChatMessage>,
+)
+
+/** 持久化的房间邀请（服务端 invites.json）。 */
+data class RoomInvitation(
+    val id: String,
+    val fromUid: String,
+    val fromUsername: String,
+    val fromNickname: String,
+    val fromAvatar: String,
+    val roomId: String,
+    val roomName: String,
+    val ts: Long,
+    val status: String,
+) {
+    val pending: Boolean get() = status == "pending"
+
+    companion object {
+        fun fromJson(o: JSONObject): RoomInvitation = RoomInvitation(
+            id = o.optString("id"),
+            fromUid = o.optString("fromUid"),
+            fromUsername = o.optString("fromUsername"),
+            fromNickname = o.optString("fromNickname").ifBlank { o.optString("fromUsername") },
+            fromAvatar = o.optString("fromAvatar"),
+            roomId = o.optString("roomId"),
+            roomName = o.optString("roomName"),
+            ts = o.optLong("ts"),
+            status = o.optString("status", "pending"),
+        )
+    }
+}
+
+/** 房内聊天一条消息。 */
+data class RoomChatMessage(
+    val id: String,
+    val uid: String,
+    val name: String,
+    val avatar: String,
+    val text: String,
+    val ts: Long,
+) {
+    companion object {
+        fun fromJson(o: JSONObject): RoomChatMessage = RoomChatMessage(
+            id = o.optString("id"),
+            uid = o.optString("uid"),
+            name = o.optString("name"),
+            avatar = o.optString("avatar"),
+            text = o.optString("text"),
+            ts = o.optLong("ts"),
+        )
+    }
+}
+
+data class ProfileVisitor(
+    val visitorId: String,
+    val visitorName: String,
+    val visitorAvatar: String,
+    val time: String,
+)
+
+data class PublicPlaylistBrief(
+    val id: String,
+    val name: String,
+    val cover: String,
+    val songCount: Int,
+    val createdAt: Long,
+)
+
+/** 他人主页全量资料（服务端 publicUser）。 */
+data class PublicProfile(
+    val id: String,
+    val username: String,
+    val nickname: String,
+    val avatar: String,
+    val bio: String,
+    val statusEmoji: String,
+    val statusText: String,
+    val statusCover: String,
+    val statusSongJson: String,
+    val banner: String,
+    val wallpaper: String,
+    val createdAt: String,
+    val favoritesCount: Int,
+    val playlistsCount: Int,
+    val friendsCount: Int,
+    val likesCount: Int,
+    val visitsCount: Int,
+    val listenPlayCount: Int,
+    val listenSec: Long,
+    val listenSongs: Int,
+    val visitors: List<ProfileVisitor>,
+    val publicPlaylists: List<PublicPlaylistBrief>,
+    val friendStatus: String,
+    val online: Boolean,
+    val lastActiveAt: String,
+    val historyPublic: Boolean,
+    val isLiked: Boolean,
+) {
+    val displayName: String get() = nickname.ifBlank { username }
+
+    /** 正在听的那首歌（statusSong 是一段 JSON 字符串，服务端原样回传）。 */
+    val statusSong: com.am.music.data.model.Song?
+        get() = runCatching {
+            if (statusSongJson.isBlank()) null
+            else CloudLibraryCodec.songFromJson(JSONObject(statusSongJson))
+        }.getOrNull()
+
+    companion object {
+        fun fromJson(o: JSONObject): PublicProfile {
+            val stats = o.optJSONObject("stats") ?: JSONObject()
+            val social = o.optJSONObject("social") ?: JSONObject()
+            val listen = o.optJSONObject("listen") ?: JSONObject()
+            val visitors = buildList {
+                o.optJSONArray("visitors")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val v = arr.optJSONObject(i) ?: continue
+                        add(
+                            ProfileVisitor(
+                                visitorId = v.optString("visitorId"),
+                                visitorName = v.optString("visitorName"),
+                                visitorAvatar = v.optString("visitorAvatar"),
+                                time = v.optString("time"),
+                            ),
+                        )
+                    }
+                }
+            }
+            val playlists = buildList {
+                o.optJSONArray("publicPlaylists")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val p = arr.optJSONObject(i) ?: continue
+                        add(
+                            PublicPlaylistBrief(
+                                id = p.optString("id"),
+                                name = p.optString("name"),
+                                cover = p.optString("cover"),
+                                songCount = p.optInt("songCount"),
+                                createdAt = p.optLong("createdAt"),
+                            ),
+                        )
+                    }
+                }
+            }
+            return PublicProfile(
+                id = o.optString("id"),
+                username = o.optString("username"),
+                nickname = o.optString("nickname").ifBlank { o.optString("username") },
+                avatar = o.optString("avatar"),
+                bio = o.optString("bio"),
+                statusEmoji = o.optString("statusEmoji", "🎧"),
+                statusText = o.optString("statusText"),
+                statusCover = o.optString("statusCover"),
+                statusSongJson = o.optString("statusSong"),
+                banner = o.optString("banner"),
+                wallpaper = o.optString("wallpaper"),
+                createdAt = o.optString("createdAt"),
+                favoritesCount = stats.optInt("favorites"),
+                playlistsCount = stats.optInt("playlists"),
+                friendsCount = social.optInt("friendsCount"),
+                likesCount = social.optInt("likes"),
+                visitsCount = social.optInt("visits"),
+                listenPlayCount = listen.optInt("playCount"),
+                listenSec = listen.optLong("listenSec"),
+                listenSongs = listen.optInt("totalSongs"),
+                visitors = visitors,
+                publicPlaylists = playlists,
+                friendStatus = o.optString("friendStatus"),
+                online = o.optBoolean("online"),
+                lastActiveAt = o.optString("lastActiveAt"),
+                historyPublic = o.optBoolean("historyPublic", true),
+                isLiked = o.optBoolean("isLiked"),
+            )
+        }
+    }
+}
+
+/** 最近在听 / Top 榜单一条。 */
+data class PublicHistoryItem(
+    val source: String,
+    val id: String,
+    val name: String,
+    val artist: String,
+    val album: String,
+    val cover: String,
+    val duration: Int,
+    val count: Int,
+) {
+    companion object {
+        fun fromJson(o: JSONObject): PublicHistoryItem = PublicHistoryItem(
+            source = o.optString("source"),
+            id = o.optString("id"),
+            name = o.optString("name"),
+            artist = o.optString("artist"),
+            album = o.optString("album"),
+            cover = o.optString("cover"),
+            duration = o.optInt("duration"),
+            count = o.optInt("count"),
+        )
+    }
+}
+
+data class ListenTotals(
+    val playCount: Int,
+    val listenSec: Long,
+    val totalSongs: Int,
+)
+
+data class StatsCounts(
+    val favorites: Int,
+    val playlists: Int,
+    val friendsCount: Int,
+    val visits: Int,
+    val likes: Int,
+    val days: Int,
+)
+
+data class AchievementBadge(
+    val id: String,
+    val emoji: String,
+    val name: String,
+    val desc: String,
+    val target: Int,
+    val value: Int,
+    val unlocked: Boolean,
+    val progress: Float,
+) {
+    companion object {
+        fun fromJson(o: JSONObject): AchievementBadge = AchievementBadge(
+            id = o.optString("id"),
+            emoji = o.optString("emoji"),
+            name = o.optString("name"),
+            desc = o.optString("desc"),
+            target = o.optInt("target"),
+            value = o.optInt("value"),
+            unlocked = o.optBoolean("unlocked"),
+            progress = o.optDouble("progress", 0.0).toFloat(),
+        )
+    }
+}
+
+data class TopArtist(
+    val artist: String,
+    val count: Int,
+    val listenSec: Long,
+)
+
+/** 听歌成就汇总（本人 / 他人共用）。listen 为 null = 对方未公开。 */
+data class UserStats(
+    val listen: ListenTotals?,
+    val counts: StatsCounts,
+    val badges: List<AchievementBadge>,
+    val unlockedCount: Int,
+    val topSongs: List<PublicHistoryItem>,
+    val topArtists: List<TopArtist>,
+    val historyPublic: Boolean,
+) {
+    companion object {
+        fun fromJson(o: JSONObject): UserStats {
+            val listenObj = o.optJSONObject("listen")
+            val countsObj = o.optJSONObject("counts") ?: JSONObject()
+            val badges = buildList {
+                o.optJSONArray("badges")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(AchievementBadge.fromJson(it)) }
+                    }
+                }
+            }
+            val songs = buildList {
+                o.optJSONArray("topSongs")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { add(PublicHistoryItem.fromJson(it)) }
+                    }
+                }
+            }
+            val artists = buildList {
+                o.optJSONArray("topArtists")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val a = arr.optJSONObject(i) ?: continue
+                        add(
+                            TopArtist(
+                                artist = a.optString("artist"),
+                                count = a.optInt("count"),
+                                listenSec = a.optLong("listenSec"),
+                            ),
+                        )
+                    }
+                }
+            }
+            return UserStats(
+                listen = listenObj?.let {
+                    ListenTotals(
+                        playCount = it.optInt("playCount"),
+                        listenSec = it.optLong("listenSec"),
+                        totalSongs = it.optInt("totalSongs"),
+                    )
+                },
+                counts = StatsCounts(
+                    favorites = countsObj.optInt("favorites"),
+                    playlists = countsObj.optInt("playlists"),
+                    friendsCount = countsObj.optInt("friendsCount"),
+                    visits = countsObj.optInt("visits"),
+                    likes = countsObj.optInt("likes"),
+                    days = countsObj.optInt("days"),
+                ),
+                badges = badges,
+                unlockedCount = o.optInt("unlockedCount", badges.count { it.unlocked }),
+                topSongs = songs,
+                topArtists = artists,
+                historyPublic = o.optBoolean("historyPublic", true),
+            )
+        }
+    }
+}
+
+/** 账号服务里的在线歌曲（成就 Top / 最近在听）→ 可直接进播放队列的 [com.am.music.data.model.Song]。 */
+fun PublicHistoryItem.toPlayableSong(): com.am.music.data.model.Song? {
+    val platform = com.am.music.data.model.OnlinePlatform.fromKey(source) ?: return null
+    if (name.isBlank() || id.isBlank()) return null
+    return com.am.music.data.model.Song(
+        id = id,
+        title = name,
+        artist = artist.ifBlank { "未知艺术家" },
+        album = album,
+        durationMs = duration.toLong() * 1000L,
+        uri = android.net.Uri.parse("am-account://$source/$id"),
+        source = com.am.music.data.model.SongSource.ONLINE,
+        platform = platform,
+        coverUrl = cover.takeIf { it.isNotBlank() },
+    )
 }

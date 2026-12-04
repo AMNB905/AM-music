@@ -77,6 +77,8 @@ import kotlinx.coroutines.launch
 fun FriendsScreen(
     container: AppContainer,
     onBack: () -> Unit,
+    onOpenProfile: (String) -> Unit = {},
+    onOpenChat: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -335,6 +337,8 @@ fun FriendsScreen(
             friend = friend,
             store = container.friendMetaStore,
             onDismiss = { metaTarget = null },
+            onOpenProfile = { metaTarget = null; onOpenProfile(friend.username) },
+            onOpenChat = { metaTarget = null; onOpenChat(friend.username) },
         )
     }
 }
@@ -345,6 +349,8 @@ private fun FriendMetaDialog(
     friend: UserSummary,
     store: com.am.music.data.account.FriendMetaStore,
     onDismiss: () -> Unit,
+    onOpenProfile: () -> Unit = {},
+    onOpenChat: () -> Unit = {},
 ) {
     var alias by remember(friend.id) { mutableStateOf(store.aliasOf(friend.id)) }
     var pinned by remember(friend.id) { mutableStateOf(store.isPinned(friend.id)) }
@@ -380,6 +386,18 @@ private fun FriendMetaDialog(
                         modifier = Modifier.weight(1f),
                     )
                     Switch(checked = pinned, onCheckedChange = { pinned = it })
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                ) {
+                    TextButton(onClick = onOpenProfile, modifier = Modifier.weight(1f)) {
+                        Text("看主页")
+                    }
+                    TextButton(onClick = onOpenChat, modifier = Modifier.weight(1f)) {
+                        Text("发消息")
+                    }
                 }
             }
         },

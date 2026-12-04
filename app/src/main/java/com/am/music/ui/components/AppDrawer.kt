@@ -125,6 +125,13 @@ fun AppDrawerContent(
 
             DividerLine()
             DrawerEntryRow(
+                label = "消息",
+                subtitle = if (user != null) "私聊与一起听邀请" else null,
+                onClick = { onNavigate(if (user != null) Screen.Messages else Screen.Account) },
+            )
+
+            DividerLine()
+            DrawerEntryRow(
                 label = "一起听",
                 onClick = { onNavigate(if (user != null) Screen.ListenTogether else Screen.Account) },
             )

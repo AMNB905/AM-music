@@ -33,6 +33,9 @@ import com.am.music.ui.queue.QueueScreen
 import com.am.music.ui.ranking.RankingScreen
 import com.am.music.ui.recognize.RecognizeScreen
 import com.am.music.ui.recent.RecentScreen
+import com.am.music.ui.social.ChatScreen
+import com.am.music.ui.social.MessagesScreen
+import com.am.music.ui.social.UserProfileScreen
 import com.am.music.ui.settings.LyricsCacheScreen
 import com.am.music.ui.settings.SettingsScreen
 import com.am.music.ui.theme.Motion
@@ -129,18 +132,23 @@ fun AppNavGraph(
             AccountScreen(
                 container = container,
                 onBack = { navController.popBackStack() },
+                onOpenProfile = { username -> navController.navigate(Screen.UserProfile.routeFor(username)) },
+                onOpenMessages = { navController.navigate(Screen.Messages.route) },
             )
         }
         composable(Screen.Friends.route) {
             FriendsScreen(
                 container = container,
                 onBack = { navController.popBackStack() },
+                onOpenProfile = { username -> navController.navigate(Screen.UserProfile.routeFor(username)) },
+                onOpenChat = { username -> navController.navigate(Screen.Chat.routeFor(username)) },
             )
         }
         composable(Screen.ListenTogether.route) {
             ListenTogetherScreen(
                 container = container,
                 onBack = { navController.popBackStack() },
+                onOpenProfile = { username -> navController.navigate(Screen.UserProfile.routeFor(username)) },
             )
         }
         composable(Screen.LyricsCache.route) {
@@ -182,6 +190,44 @@ fun AppNavGraph(
                 container = container,
                 playlistId = playlistId,
                 onBack = { navController.popBackStack() },
+            )
+        }
+        composable(Screen.Messages.route) {
+            MessagesScreen(
+                container = container,
+                onBack = { navController.popBackStack() },
+                onOpenChat = { username -> navController.navigate(Screen.Chat.routeFor(username)) },
+                onOpenProfile = { username -> navController.navigate(Screen.UserProfile.routeFor(username)) },
+                onJoinRoom = {
+                    // 接受邀请后直接进一起听页，房间缓存已由 handleRoomInvite 侧写入
+                    navController.navigate(Screen.ListenTogether.route) { launchSingleTop = true }
+                },
+            )
+        }
+        composable(
+            route = Screen.UserProfile.route,
+            arguments = listOf(navArgument("username") { type = NavType.StringType }),
+        ) { entry ->
+            val username = entry.arguments?.getString("username").orEmpty()
+            UserProfileScreen(
+                container = container,
+                username = username,
+                onBack = { navController.popBackStack() },
+                onOpenChat = { navController.navigate(Screen.Chat.routeFor(it)) },
+            )
+        }
+        composable(
+            route = Screen.Chat.route,
+            arguments = listOf(navArgument("username") { type = NavType.StringType }),
+        ) { entry ->
+            val username = entry.arguments?.getString("username").orEmpty()
+            ChatScreen(
+                container = container,
+                username = username,
+                onBack = { navController.popBackStack() },
+                onOpenProfile = {
+                    navController.navigate(Screen.UserProfile.routeFor(it)) { launchSingleTop = true }
+                },
             )
         }
         composable(

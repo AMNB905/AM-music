@@ -241,8 +241,16 @@ class AccountManager(
         api.listenForceFollow(it, code, force).also { room -> _listenRoom.value = room }
     }
 
-    suspend fun listenInvite(code: String, username: String): Result<Unit> = guarded {
-        api.listenInvite(it, code, username)
+    /**
+     * 邀请好友进房。
+     *
+     * 在线那一路走 listen-invite（房间内实时弹邀请卡）；同时落一条持久化邀请
+     * （invites.json），对方没开着 App 也能在「消息」里看到，不至于错过。
+     */
+    suspend fun listenInvite(code: String, username: String, roomName: String = ""): Result<Unit> = guarded { tok ->
+        api.listenInvite(tok, code, username)
+        runCatching { api.sendRoomInvite(tok, username, code, roomName) }
+        Unit
     }
 
     suspend fun listenInviteHandle(inviteId: String, accept: Boolean): Result<ListenRoom?> = guarded {
@@ -257,6 +265,65 @@ class AccountManager(
     }
 
     suspend fun listenRooms(): Result<List<ListenRoomBrief>> = guarded { api.listenList(it) }
+
+    // ── 社交 / 成就（0.7.35） ──────────────────────────────
+
+    /** 当前 token（未登录 null）。公开主页/游客浏览时要按有无登录走不同口径。 */
+    fun currentToken(): String? = token()
+
+    /** 持久化的房间邀请（服务端 invites.json，跨设备可见）。 */
+    suspend fun roomInvitations(): Result<List<RoomInvitation>> = guarded { api.roomInvitations(it) }
+
+    suspend fun sendRoomInvite(username: String, roomId: String, roomName: String): Result<Unit> =
+        guarded { api.sendRoomInvite(it, username, roomId, roomName) }
+
+    suspend fun handleRoomInvite(inviteId: String, accept: Boolean): Result<Unit> =
+        guarded { api.handleRoomInvite(it, inviteId, accept) }
+
+    /** 接受持久化邀请：标记已接受，再按房间号直接进房（roomId 就是房号）。 */
+    suspend fun acceptRoomInvite(invite: RoomInvitation): Result<ListenRoom> {
+        handleRoomInvite(invite.id, accept = true)
+        return listenJoin(invite.roomId).also { r -> r.onSuccess { _listenRoom.value = it } }
+    }
+
+    suspend fun chatConversations(): Result<List<ChatConversation>> = guarded { api.chatConversations(it) }
+
+    suspend fun chatHistory(toUsername: String, before: Long = 0L, limit: Int = 30): Result<ChatHistoryPage> =
+        guarded { api.chatHistory(it, toUsername, before, limit) }
+
+    suspend fun sendChat(toUsername: String, text: String, song: Song? = null): Result<Unit> =
+        guarded { api.sendChat(it, toUsername, text, song) }
+
+    suspend fun markChatRead(toUsername: String): Result<Unit> = guarded { api.markChatRead(it, toUsername) }
+
+    /** 我的听歌成就（徽章 / 统计 / Top 榜单）。 */
+    suspend fun profileStats(): Result<UserStats> = guarded { api.profileStats(it) }
+
+    /** 他人公开主页（游客也能看：没有会话就按未登录口径请求）。 */
+    suspend fun publicProfile(username: String): Result<PublicProfile> = withContext(Dispatchers.IO) {
+        runCatching { api.publicProfile(username, token()) }
+    }
+
+    /** 他人听歌成就（对方关闭公开时 listen 为空）。 */
+    suspend fun profileStatsOf(username: String): Result<UserStats> = withContext(Dispatchers.IO) {
+        runCatching { api.publicProfileStats(username) }
+    }
+
+    /** 他人最近在听（未公开返回空表）。 */
+    suspend fun publicHistoryOf(username: String, pageSize: Int = 20): Result<List<PublicHistoryItem>> =
+        withContext(Dispatchers.IO) { runCatching { api.publicHistory(username, pageSize) } }
+
+    suspend fun visitProfile(username: String): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching { api.visitProfile(username, token()) }
+    }
+
+    suspend fun likeProfile(username: String): Result<Pair<Boolean, Int>> = guarded { api.likeProfile(it, username) }
+
+    suspend fun setHistoryVisibility(on: Boolean): Result<Unit> = guarded { api.setHistoryVisibility(it, on) }
+
+    /** 房内聊天：发一条（房内成员）。 */
+    suspend fun sendRoomChat(code: String, text: String): Result<RoomChatMessage> =
+        guarded { api.sendRoomChat(it, code, text) }
 
     // ── 资料编辑 ────────────────────────────────────────────
 
