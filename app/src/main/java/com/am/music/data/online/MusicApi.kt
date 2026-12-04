@@ -109,7 +109,19 @@ class MusicApi(
                 // 汽水后端返回的条目与 parseSong 的通用字段一一对应，直接复用解析
                 OnlinePlatform.QISHUI -> request(p("p26"), mapOf("q" to keyword, "n" to "30"))
                 // 波点：data 直接是条目数组（id/name/artist/album/cover/durationSec）
-                OnlinePlatform.BODIAN -> request(p("p32"), mapOf("q" to keyword, "n" to "30"))
+                //
+                // 参数名踩过一次坑：Go 版后端（internal/source/bd）认 keyword/size，
+                // 老 Node 服务（am-bodian）认 q/n；只发老参数会被 Go 判成
+                // 400「缺少 keyword」，data 为空 → 搜索结果里永远没有波点。
+                // 所以先按新契约发，返回空/异常再按老参数补一次，两头都能活。
+                OnlinePlatform.BODIAN -> {
+                    val fresh = request(p("p32"), mapOf("keyword" to keyword, "size" to "30"))
+                    if (bodianSearchEmpty(fresh)) {
+                        request(p("p32"), mapOf("q" to keyword, "n" to "30")) ?: fresh
+                    } else {
+                        fresh
+                    }
+                }
             } ?: return@withContext emptyList()
             runCatching {
                 val json = JSONObject(body)
@@ -707,6 +719,17 @@ class MusicApi(
      */
 
     // ---------------------------------------------------------------- 解析托管在 MusicParsing.kt
+
+    /** 波点搜索体算不算「没结果」：HTTP 200 但 code≠200、或者 data 为空数组。 */
+    private fun bodianSearchEmpty(body: String?): Boolean {
+        if (body.isNullOrBlank()) return true
+        return runCatching {
+            val json = JSONObject(body)
+            val code = if (json.has("code")) json.optInt("code", -1) else 0
+            val array = json.optJSONArray("data")
+            code != 0 && code != 200 || array == null || array.length() == 0
+        }.getOrDefault(true)
+    }
 
     private fun parseSong(obj: JSONObject?, platform: OnlinePlatform): Song? = MusicParsing.song(obj, platform)
     private fun parsePlaylist(obj: JSONObject?, platform: OnlinePlatform): OnlinePlaylist? = MusicParsing.playlist(obj, platform)
