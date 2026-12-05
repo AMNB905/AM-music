@@ -1,5 +1,7 @@
 package com.am.music.ui.components
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
@@ -16,12 +18,16 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** 行高的默认值：拖动排序靠它换算「挪了几格」。 */
@@ -78,8 +84,16 @@ class DragReorderState internal constructor(
     /** 拎起来时它在第几格；拖动期间这个下标不变。 */
     private var startIndex by mutableIntStateOf(-1)
 
-    /** 手指相对按下点走过的像素，含自动滚屏补进来的那部分。 */
+    /** 手指相对按下点走过的像素（不含自动滚屏）。空中的卡片只听这一段。 */
     private var dragOffset by mutableFloatStateOf(0f)
+
+    /**
+     * 拖动期间列表被自动滚屏推走的总距离（px，向列表末尾为正）。
+     *
+     * 卡片是画在列表外面的，列表怎么滚它都不动——但「手指压在内容上的第几行」
+     * 会跟着滚动往下走，落点必须把这一段算进去，否则拖到边缘只会一直原地换格。
+     */
+    private var scrolledPx by mutableFloatStateOf(0f)
 
     /** 松手会落在第几格。 */
     private var targetIndex by mutableIntStateOf(-1)
@@ -125,11 +139,28 @@ class DragReorderState internal constructor(
         startIndex = index
         targetIndex = index
         dragOffset = 0f
+        scrolledPx = 0f
         autoScrollDir = 0
         // 记下它此刻在视口里的真实顶部：空中的卡片从这里起步，之后只听手指的
         startTopPx = listState.layoutInfo.visibleItemsInfo
             .firstOrNull { it.key == key }?.offset?.toFloat() ?: 0f
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    }
+
+    /**
+     * 容器级手势用：按住的位置落在哪一行，就从哪一行拎起来。
+     *
+     * 手势节点挂在 LazyColumn 自己身上（不会因为某一行被滚出视口而销毁），
+     * 所以按下点要自己换算成行——按可见行的 [offset, offset+size) 命中，
+     * 落在列表内边距/空白处就什么都不做。
+     */
+    internal fun startAt(yPx: Float): Boolean {
+        val item = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { yPx >= it.offset && yPx < it.offset + it.size }
+            ?: return false
+        val key = item.key as? String ?: return false
+        start(key, item.index)
+        return true
     }
 
     internal fun drag(deltaY: Float) {
@@ -149,26 +180,28 @@ class DragReorderState internal constructor(
         startIndex = -1
         targetIndex = -1
         dragOffset = 0f
+        scrolledPx = 0f
         autoScrollDir = 0
         if (from >= 0 && to >= 0 && from != to) onMove(from, to)
         // 松手才落库：一次提交，而不是每挪一格提交一次
         onFinished()
     }
 
-    /** 不让卡片被拎出列表首尾之外。 */
+    /** 不让卡片被拎出列表首尾之外（按「手指已跨过的内容距离」算）。 */
     private fun clampOffset() {
         val count = itemCount()
         if (startIndex < 0 || count <= 0) return
         val min = -startIndex.toFloat() * rowHeightPx
         val max = (count - 1 - startIndex).toFloat() * rowHeightPx
-        dragOffset = dragOffset.coerceIn(min, max)
+        val total = (dragOffset + scrolledPx).coerceIn(min, max)
+        dragOffset = total - scrolledPx
     }
 
-    /** 按手指走过的距离换算落点：过一行就换一格，全程不改列表顺序。 */
+    /** 按「手指跨过的内容距离」换算落点：过一行就换一格，全程不改列表顺序。 */
     private fun retarget() {
         val count = itemCount()
         if (startIndex < 0 || count <= 0) return
-        val steps = (dragOffset / rowHeightPx).roundToInt()
+        val steps = ((dragOffset + scrolledPx) / rowHeightPx).roundToInt()
         val next = (startIndex + steps).coerceIn(0, count - 1)
         if (next != targetIndex) {
             targetIndex = next
@@ -176,18 +209,20 @@ class DragReorderState internal constructor(
         }
     }
 
-    /** 按被拎那行此刻在屏幕上的位置，决定要不要开始滚屏。 */
+    /**
+     * 按空中卡片此刻在屏幕上的位置决定要不要滚屏。
+     *
+     * 这里刻意不看「被拎那行在不在可见区间」：自动滚屏把它推出视口之后，
+     * 列表里已经找不到这一项了，旧写法会因此卡住方向或直接失效。
+     */
     private fun updateAutoScroll() {
-        val key = draggingKey
-        if (key == null) {
+        if (draggingKey == null) {
             autoScrollDir = 0
             return
         }
-        val info = listState.layoutInfo
-        val item = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return
-        val viewportH = info.viewportSize.height
+        val viewportH = listState.layoutInfo.viewportSize.height
         if (viewportH <= 0) return
-        val top = item.offset + dragOffset
+        val top = startTopPx + dragOffset
         val bottom = top + rowHeightPx
         autoScrollDir = when {
             top < edgePx -> -1
@@ -196,7 +231,7 @@ class DragReorderState internal constructor(
         }
     }
 
-    /** 滚屏一帧：列表滚走的距离补进位移，卡片才钉在手指下不动。 */
+    /** 滚屏一帧：列表滚走的距离记到「内容位移」上，卡片仍钉在手指下。 */
     internal suspend fun scrollOneFrame() {
         if (autoScrollDir == 0) return
         val consumed = listState.scrollBy(scrollStepPx * autoScrollDir)
@@ -205,7 +240,7 @@ class DragReorderState internal constructor(
             autoScrollDir = 0
             return
         }
-        dragOffset += consumed
+        scrolledPx += consumed
         clampOffset()
         retarget()
     }
@@ -258,6 +293,10 @@ fun rememberDragReorderState(
 
 /**
  * 长按整行拎起来拖动。[index] 跟着行一起更新，手势节点不重启也能拿到新下标。
+ *
+ * 注意：手势挂在**行**上时，自动滚屏把这一行推出视口，LazyColumn 会回收它的组合，
+ * pointerInput 节点跟着销毁 → 系统直接发 onDragCancel，表现就是「滚到边缘自动脱手」。
+ * 会滚到边缘的列表请改用 [dragReorderContainer]。
  */
 @Composable
 fun Modifier.dragToReorder(
@@ -284,5 +323,64 @@ fun Modifier.dragToReorder(
                     onDragCancel = { state.stop() },
                 )
             }
+    }
+}
+
+/**
+ * 容器级拖拽排序手势：挂在承载列表的 LazyColumn（或它的外层 Box）上。
+ *
+ * 为什么不再挂在行上：自动滚屏会把被拎的那一行推出视口，LazyColumn 随即回收它的
+ * 组合，挂在行上的 pointerInput 节点被销毁，系统按「手势被抢走」处理直接回调
+ * onDragCancel —— 用户看到的就是「拖到上下边缘一滚就自动脱手」。挂在列表容器上，
+ * 行怎么进怎么出都不影响这个节点，拖动只会在真正抬手时结束。
+ *
+ * 长按判定自己在 Initial 阶段做：长按之前一个事件都不消费（列表照常滚），
+ * 超过长按时长且没滑动才接管，接管后所有位移都消费掉。
+ */
+@Composable
+fun Modifier.dragReorderContainer(
+    state: DragReorderState,
+    enabled: Boolean = true,
+): Modifier {
+    val viewConfig = LocalViewConfiguration.current
+    return if (!enabled) {
+        this
+    } else {
+        this.pointerInput(state) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                // null = 长按时间到；非 null = 提前抬手或滑动超出阈值（交给列表滚动）
+                val aborted = withTimeoutOrNull(viewConfig.longPressTimeoutMillis) {
+                    var result: Boolean? = null
+                    while (result == null) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        result = when {
+                            change == null -> true
+                            !change.pressed -> true
+                            (change.position - down.position).getDistance() > viewConfig.touchSlop -> true
+                            else -> null
+                        }
+                    }
+                    result
+                }
+                if (aborted != null) return@awaitEachGesture
+                if (!state.startAt(down.position.y)) return@awaitEachGesture
+
+                var lastY = down.position.y
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    val y = change.position.y
+                    change.consume()
+                    if (!change.pressed) break
+                    if (y != lastY) {
+                        state.drag(y - lastY)
+                        lastY = y
+                    }
+                }
+                state.stop()
+            }
+        }
     }
 }

@@ -63,11 +63,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.am.music.AppContainer
+import com.am.music.data.cover.CoverOverrideStore
+import com.am.music.data.cover.CoverTransform
+import com.am.music.data.cover.CustomCover
 import com.am.music.playback.PlaybackNotice
 import com.am.music.ui.components.MotionIconButton
 import com.am.music.ui.components.SleepTimerDialog
@@ -77,6 +81,8 @@ import com.am.music.ui.social.ShareSongSheet
 import com.am.music.ui.theme.Motion
 import com.am.music.ui.theme.pressFeedback
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 播放页：只做编排。
@@ -156,6 +162,94 @@ fun PlayerScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) viewModel.importLyrics(uri)
+    }
+
+    // ---- 歌曲封面修改（0.7.44）----
+    // 长按封面 → 选图片/视频 → 固定 1:1 裁剪 → 存进应用私有目录，只覆盖这一首歌。
+    val context = LocalContext.current
+    val coverStore = remember { CoverOverrideStore(context) }
+    var customCover by remember(song?.key) {
+        mutableStateOf(song?.let { coverStore.get(it.key) })
+    }
+    var showCoverMenu by remember { mutableStateOf(false) }
+    var pendingCover by remember { mutableStateOf<PendingCover?>(null) }
+    val coverScope = rememberCoroutineScope()
+
+    val imageCoverPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        val s = song
+        if (uri != null && s != null) {
+            coverScope.launch {
+                val file = withContext(Dispatchers.IO) { coverStore.importFile(uri, s.key, false) }
+                if (file != null) pendingCover = PendingCover(s.key, file.absolutePath, false)
+            }
+        }
+    }
+    val videoCoverPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        val s = song
+        if (uri != null && s != null) {
+            coverScope.launch {
+                val file = withContext(Dispatchers.IO) { coverStore.importFile(uri, s.key, true) }
+                if (file != null) pendingCover = PendingCover(s.key, file.absolutePath, true)
+            }
+        }
+    }
+
+    val pending = pendingCover
+    if (pending != null) {
+        CoverCropDialog(
+            filePath = pending.path,
+            isVideo = pending.isVideo,
+            initial = if (customCover?.songKey == pending.songKey) {
+                customCover?.transform ?: CoverTransform()
+            } else {
+                CoverTransform()
+            },
+            onDismiss = { pendingCover = null },
+            onConfirm = { transform ->
+                coverStore.save(pending.songKey, pending.path, pending.isVideo, transform)
+                customCover = coverStore.get(pending.songKey)
+                pendingCover = null
+            },
+        )
+    }
+
+    if (showCoverMenu && song != null) {
+        AmAlertDialog(
+            onDismissRequest = { showCoverMenu = false },
+            title = { Text("歌曲封面", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column {
+                    Text(
+                        text = "换成自己的图片或视频，裁剪比例与原封面一致（1:1），只影响这一首歌。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    CoverMenuRow("选择图片") {
+                        showCoverMenu = false
+                        imageCoverPicker.launch("image/*")
+                    }
+                    CoverMenuRow("选择视频") {
+                        showCoverMenu = false
+                        videoCoverPicker.launch("video/*")
+                    }
+                    if (customCover != null) {
+                        CoverMenuRow("恢复默认封面") {
+                            coverStore.clear(song.key)
+                            customCover = null
+                            showCoverMenu = false
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCoverMenu = false }) { Text("关闭") }
+            },
+        )
     }
 
     if (showShare && song != null) {
@@ -316,11 +410,13 @@ fun PlayerScreen(
                             nextSong = if (songIndex >= 0) queue.getOrNull(songIndex + 1) else null,
                             isPlaying = state.isPlaying,
                             entryProgress = coverEntry.value,
+                            customCover = customCover,
                             onOpenLyrics = {
                                 showLyrics = true
                                 OnboardingSignals.lyricsOpened = true
                             },
                             onToggleFavorite = viewModel::toggleFavorite,
+                            onLongPressCover = { showCoverMenu = true },
                             onPrevious = viewModel::previous,
                             onNext = viewModel::next,
                         )
@@ -556,4 +652,31 @@ private fun formatSpeed(speed: Float): String {
         speed.toString().trimEnd('0').trimEnd('.')
     }
     return text + "×"
+}
+
+/** 待裁剪的封面文件：选完图/视频先落盘，等用户在裁剪页点「完成」才真正生效。 */
+private data class PendingCover(
+    val songKey: String,
+    val path: String,
+    val isVideo: Boolean,
+)
+
+/** 封面来源菜单里的一行：整行可点、带按压反馈，和别的弹窗选项同一手感。 */
+@Composable
+private fun CoverMenuRow(text: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(2.dp))
+            .pressFeedback(scale = 0.98f, haptic = true)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
 }

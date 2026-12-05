@@ -74,6 +74,8 @@ class ListeningReporter(
     fun start() {
         if (started) return
         started = true
+        // 上次没送出去的听歌记录先补上（后台被杀 / 断网时落过盘）
+        scope.launch { runCatching { accounts.flushPendingHistory() } }
         scope.launch { heartbeatLoop() }
         scope.launch { playbackLoop() }
     }

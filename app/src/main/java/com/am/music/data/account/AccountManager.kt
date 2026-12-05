@@ -53,6 +53,12 @@ class AccountManager(
         private const val KEY_TOMBSTONES = "deleted_cloud_playlists"
         private const val KEY_LAST_SYNC = "last_sync_at"
 
+        /** 没送出去的听歌记录（网络失败时落盘，登录后补传）。 */
+        private const val PENDING_HISTORY = "pending_history_v1"
+
+        /** 积压上限：一首歌一条，超出丢最旧的，别把 prefs 撑爆。 */
+        private const val MAX_PENDING_HISTORY = 40
+
         /** 服务端时间口径是 UTC ISO8601（可 strcmp 比较）。 */
         private fun isoNow(): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
@@ -343,12 +349,74 @@ class AccountManager(
     /**
      * 听歌记录：会话累计听满 20 秒记一条 listen，整首播完再记一条 complete。
      * [listenSec] 是本次新增的秒数，服务端会累到「听歌时长」上。
+     *
+     * 网络抖动 / 后台被杀时上报会失败，失败的那一段先落盘（[PENDING_HISTORY]），
+     * 下次任意一条上报成功、或 App 重新打开时再补传——否则「听歌时长」会凭空少一截，
+     * 成就里的「十小时 / 百小时」永远解锁不了。
      */
     suspend fun recordHistory(song: Song, listenSec: Long, completed: Boolean): Boolean {
         val payload = CloudLibraryCodec.songToJson(song).apply {
             put("listenSec", listenSec.coerceAtLeast(0L))
         }
-        return guarded { api.recordHistory(it, listOf(payload), completed) }.isSuccess
+        val ok = guarded { api.recordHistory(it, listOf(payload), completed) }.isSuccess
+        if (ok) {
+            flushPendingHistory()
+        } else {
+            enqueuePendingHistory(payload, completed)
+        }
+        return ok
+    }
+
+    /** 补传上次没送出去听歌记录；没有积压时几乎零开销。 */
+    suspend fun flushPendingHistory() {
+        val current = token() ?: return
+        val pending = readPendingHistory()
+        if (pending.isEmpty()) return
+        val remaining = mutableListOf<Pair<JSONObject, Boolean>>()
+        for ((payload, completed) in pending) {
+            val sent = withContext(Dispatchers.IO) {
+                runCatching { api.recordHistory(current, listOf(payload), completed) }
+            }.isSuccess
+            if (!sent) remaining += payload to completed
+        }
+        writePendingHistory(remaining)
+    }
+
+    private fun readPendingHistory(): List<Pair<JSONObject, Boolean>> {
+        val raw = prefs.getString(PENDING_HISTORY, null) ?: return emptyList()
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<Pair<JSONObject, Boolean>>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val song = o.optJSONObject("song") ?: continue
+            out += song to o.optBoolean("completed")
+        }
+        return out
+    }
+
+    private fun writePendingHistory(items: List<Pair<JSONObject, Boolean>>) {
+        val arr = JSONArray()
+        items.takeLast(MAX_PENDING_HISTORY).forEach { (song, completed) ->
+            arr.put(JSONObject().put("song", song).put("completed", completed))
+        }
+        prefs.edit().putString(PENDING_HISTORY, arr.toString()).apply()
+    }
+
+    /** 同一首歌积压的多条合并成一条：时长相加，播完标记取或。 */
+    private fun enqueuePendingHistory(payload: JSONObject, completed: Boolean) {
+        val items = readPendingHistory().toMutableList()
+        val key = payload.optString("source") + ":" + payload.optString("id")
+        val idx = items.indexOfFirst {
+            it.first.optString("source") + ":" + it.first.optString("id") == key
+        }
+        if (idx >= 0) {
+            val (old, oldDone) = items[idx]
+            old.put("listenSec", old.optLong("listenSec") + payload.optLong("listenSec"))
+            items[idx] = old to (oldDone || completed)
+        } else {
+            items += payload to completed
+        }
+        writePendingHistory(items)
     }
 
     /** 房内聊天：发一条（房内成员）。 */

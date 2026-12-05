@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -78,7 +79,7 @@ import com.am.music.ui.components.SearchField
 import com.am.music.ui.components.bottomBarInset
 import com.am.music.ui.components.rememberPlayAction
 import com.am.music.ui.components.keyedRows
-import com.am.music.ui.components.dragToReorder
+import com.am.music.ui.components.dragReorderContainer
 import com.am.music.ui.components.rememberDragReorderState
 import com.am.music.ui.playlists.filterPlaylistSongs
 import com.am.music.ui.theme.pressFeedback
@@ -277,7 +278,10 @@ fun FavoritesScreen(
                         Box(Modifier.fillMaxSize()) {
                             LazyColumn(
                                 state = lazyListState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    // 手势挂在列表容器上：自动滚屏把被拎那行推出视口也不会脱手
+                                    .dragReorderContainer(dragState, enabled = !searching),
                                 contentPadding = PaddingValues(bottom = bottomBarInset()),
                             ) {
                                 itemsIndexed(songRows, key = { _, row -> row.first }) { index, row ->
@@ -304,7 +308,8 @@ fun FavoritesScreen(
                                                 if (isDragging) alpha = 0f
                                             }
                                             .pressFeedback(scale = 1f, dim = 0.05f)
-                                            .dragToReorder(dragState, rowKey, index, enabled = !searching)
+                                            // 行高以真实量出来的为准；手势在容器上，这里只负责量高
+                                            .onSizeChanged { dragState.updateRowHeight(it.height.toFloat()) }
                                             .pointerInput(rowKey, index) {
                                                 detectTapGestures(onTap = { playAction(displaySongs, index) })
                                             },

@@ -46,6 +46,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import com.am.music.data.cover.CustomCover
 import com.am.music.data.model.Song
 import com.am.music.ui.components.AlbumArt
 import com.am.music.ui.theme.Motion
@@ -70,8 +71,10 @@ internal fun PlayerCoverStage(
     nextSong: Song?,
     isPlaying: Boolean,
     entryProgress: Float,
+    customCover: CustomCover?,
     onOpenLyrics: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onLongPressCover: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
@@ -214,6 +217,7 @@ internal fun PlayerCoverStage(
                 .pointerInput(song.key) {
                     detectTapGestures(
                         onTap = { onOpenLyrics() },
+                        onLongPress = { onLongPressCover() },
                         onDoubleTap = {
                             onToggleFavorite()
                             burstKey += 1
@@ -241,14 +245,26 @@ internal fun PlayerCoverStage(
                 },
                 label = "coverSwap",
             ) { current ->
-                AlbumArt(
-                    uri = current.albumArtUri,
-                    size = 260.dp,
-                    shape = RoundedCornerShape(3.dp),
-                    // 播放中让封面极缓推近（14 秒一个来回），静止的图也有气息
-                    drift = isPlaying,
-                    modifier = Modifier.pressScale(0.97f),
-                )
+                // 有自定义封面就画用户那一张（图片或静音循环视频），否则照旧走专辑图。
+                // 两者尺寸/圆角/裁剪比例完全一致，换封面不会带动版式。
+                val custom = customCover?.takeIf { it.songKey == current.key }
+                if (custom != null) {
+                    CustomCoverArt(
+                        cover = custom,
+                        size = 260.dp,
+                        shape = RoundedCornerShape(3.dp),
+                        modifier = Modifier.pressScale(0.97f),
+                    )
+                } else {
+                    AlbumArt(
+                        uri = current.albumArtUri,
+                        size = 260.dp,
+                        shape = RoundedCornerShape(3.dp),
+                        // 播放中让封面极缓推近（14 秒一个来回），静止的图也有气息
+                        drift = isPlaying,
+                        modifier = Modifier.pressScale(0.97f),
+                    )
+                }
             }
 
             // 收藏迸发：每双击一次播一遍，纯视觉，不拦手势
