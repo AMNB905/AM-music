@@ -1,13 +1,13 @@
 {
   "latest": {
-    "code": 161,
-    "name": "0.7.48",
-    "url": "https://music.xiaorou.top/dl/Nova-0.7.48.apk",
-    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.48/Nova-0.7.48.apk",
-    "notes": "1.修复部分歌曲进度条一直显示 0 秒、也不出声的问题：现在能自动发现并重新获取\n2.修复歌曲在播放但一直没有声音的问题，同样会自动处理\n3.新增发现放不出来时自动找其他音源的同款，并提示是否切换\n4.优化判断逻辑：只有网络正常、确实没声音或进度不动时才换源，网速慢不会误判",
-    "asset": "Nova-0.7.48.apk",
+    "code": 162,
+    "name": "0.7.49",
+    "url": "https://music.xiaorou.top/dl/Nova-0.7.49.apk",
+    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.49/Nova-0.7.49.apk",
+    "notes": "1.修复某首歌曲放不出来时 App 反复重载、把整条歌单一路跳过的问题：现在每首歌最多自动修一次，修不好就停下等你决定\n2.优化修复逻辑：重新获取地址失败后不再反复重试，只把这一首暂时放过，其他歌曲照常播放\n3.新增放不出来时自动找其他音源的同款，只提示一次；你选择不切换就彻底不再打扰\n4.优化服务器不给播放地址的情况：跳过重复重取，直接提示是否换源\n5.优化判定时机：起播多等几秒再判断，正常的歌不会被误认成放不出来",
+    "asset": "Nova-0.7.49.apk",
     "size": 3190765,
-    "sha256": "7443eb156b486e4c96ea3f6533a32e0720373af98db06290b525c27abe41b5f3"
+    "sha256": "05d6cc5fee808b8162eb61d695aaa78574e67922d766c49c06f797b5c955a85c"
   },
   "force": {
     "belowCode": 29,

@@ -160,9 +160,11 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         if (wasPlaying) runCatching { connected.play() }
     }
 
-    /** 用户暂时不想切：关掉提示，这一首继续按原音源重试。 */
+    /** 用户不想切：关掉提示，**这首就此收手**，不再自动重试、不再反复弹。 */
     fun dismissSourceSwitch() {
         _sourceSwitch.value = null
+        repairStage = STAGE_GIVE_UP
+        PlaybackNotice.brief("已停止自动重试，稍后可再点这首重试")
     }
 
     /** 用户确认切换：就地把当前曲目换成另一个音源的同款，从原位置续播。 */
@@ -187,33 +189,38 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         }
         runCatching { connected.prepare() }
         runCatching { connected.play() }
-        recoveringKey = null
         cancelAutoRetry()
-        // 换了音源重新起算：新音源要自己证明它能出声
-        silentKey = null
-        silentAttempts = 0
-        silentHandledAt = 0L
+        // 换了音源重新起算：新音源要自己证明它能出声，先给它一个观察期
+        resetRepair(songKey = candidate.key)
+        healthMuteUntil = SystemClock.elapsedRealtime() + HEALTH_MUTE_AFTER_REPAIR_MS
         syncState()
         toast("已切到${candidate.platform?.label ?: "其他音源"}")
     }
-
-    /** 已经在为哪首歌重连；同一首只自救一次，避免报错→重连→再报错地转圈。 */
-    private var recoveringKey: String? = null
 
     /** 缓冲看门狗：卡住不动也要说话，别等 Media3 自己超时。 */
     private var bufferJob: Job? = null
 
     /**
-     * 出声看门狗（0.7.47）：进度在走、PCM 也在流，但一直是静音 → 这首就是放不出声。
+     * 播放修复（0.7.49 重构）：**每首歌一份预算，只往前走，不走回头路**。
      *
-     * 比等播放器报错有用得多：汽水解密坏掉时播放器自认为在播，只有 PCM 是 0。
-     * [silentKey] 记当前判过的是哪一首，[silentAttempts] 记已经处理到第几步：
-     * 第一次重签重连，还不行就直接探同款音源。
+     * 旧版的问题：`recover()` 每次失败都会重新签地址、重新 prepare，
+     * 而看门狗每秒都在看——于是一首放不出来的歌会被无限「重取 → 失败 → 再重取」，
+     * 用户看到的就是这首歌（甚至整条队列）反复重来。
+     *
+     * 现在每首歌最多两步，而且串行、去重：
+     * - 0 → 重取一次直链（同源），成功后进入观察期；
+     * - 1 → 找别的音源的同款，提示一次；用户关掉就到此为止；
+     * - 2 → 放弃，本次会话内不再自动折腾这首（用户重新点歌会重置）。
      */
+    private var repairJob: Job? = null
+    private var repairKey: String? = null
+    private var repairStage = 0
+
+    /** 常驻的健康看门狗协程。 */
     private var silentJob: Job? = null
-    private var silentKey: String? = null
-    private var silentAttempts = 0
-    private var silentHandledAt = 0L
+
+    /** 观察期：刚重取/刚换源后的一段时间内不再做健康判定，避免「还没起播就判死」。 */
+    private var healthMuteUntil = 0L
 
     /** 上一次看到的播放位置与它变化的时刻：用来判「进度不走」。 */
     private var lastHealthPos = -1L
@@ -221,6 +228,12 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
     /** 播放器停在 IDLE 的起始时刻。 */
     private var idleSince = 0L
+
+    /**
+     * 当前这首有没有真的播出来过（位置走到过 1.2 秒）。
+     * 用来识别「坏曲子被播放器当成瞬间播完」——那种情况绝不能 next()。
+     */
+    private var itemProgressed = false
 
     /**
      * 断网/重连失败后的自动重试：退避几次就收手，网络回来时自己接上，
@@ -240,12 +253,9 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             // 前后插曲目时 Media3 也会回调一次，目标没变就别打断当前状态
             if (item.vIndex != vIndex) {
                 vIndex = item.vIndex
-                recoveringKey = null
                 bufferJob?.cancel()
-                // 换歌了：上一首「没声音」的判定不带到这一首
-                silentKey = null
-                silentAttempts = 0
-                silentHandledAt = 0L
+                // 换歌了：上一首的修复预算、「没声音」判定都不带到这一首
+                resetRepair(item.song.key)
                 resetHealthTracking()
                 // 已经换歌了，上一条「要不要切音源」的提问就不再成立
                 _sourceSwitch.value = null
@@ -267,7 +277,18 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
          * 进度条停在原地什么提示都没有。统一收口：先给一句话，再拿**新签的**直链从原位置重连。
          */
         override fun onPlayerError(error: PlaybackException) {
-            recover(prefix = if (recoveringKey == null) "播放中断" else "重连失败")
+            val song = _state.value.currentSong ?: return
+            // 4xx = 服务器明确拒绝（地址失效 / 无权限 / 文件没了）。
+            // 这种再签一次大概率还是同一个答案，直接把预算推到「该换源」那一级，
+            // 省掉一轮「重取 → 再失败」的折腾。
+            val http = generateSequence(error as Throwable?) { it.cause }
+                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                .firstOrNull()
+            if (http != null && http.responseCode in 400..499) {
+                if (repairKey != song.key) resetRepair(song.key)
+                if (repairStage < STAGE_RERESOLVED) repairStage = STAGE_RERESOLVED
+            }
+            requestRepair(song, "播放中断")
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) = syncState()
@@ -324,6 +345,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         val prepared = deduped.toMutableList().apply { anchor?.let { this[base] = it } }
 
         val song = prepared[base]
+        // 用户重新点了这首：把它的修复预算清零，允许再抢救一次
+        resetRepair(song.key, force = true)
         if (!isPlayable(song)) {
             // 连被点的那一首都还没有地址：先签它，签出来再走正常流程
             val anchorIndex = base
@@ -1029,8 +1052,20 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         }
     }
 
-    /** 窗口放到底了：按虚拟队列往下走。 */
+    /**
+     * 窗口放到底了：按虚拟队列往下走。
+     *
+     * 重要前提（0.7.49）：**这首歌真的播出来过**。
+     * 放不出来的曲目（0 秒、解不出帧）ExoPlayer 往往直接给一个 STATE_ENDED，
+     * 旧逻辑在这里就无脑 next()，下一首也坏就再 next()——用户看到的就是队列被一首首跳过去。
+     * 现在一次都没播出来就「结束」的，按坏曲子处理：原地抢救，绝不前进。
+     */
     private fun onWindowEnded() {
+        val song = _state.value.currentSong
+        if (song != null && !itemProgressed) {
+            requestRepair(song, "这首没播出来")
+            return
+        }
         when (mode) {
             PlayMode.SINGLE_LOOP -> {
                 controller?.seekTo(0L)
@@ -1054,7 +1089,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         val path = song.localPath ?: return
         if (File(path).exists()) return
         toast("下载文件已删除，改联网播放…")
-        recover(prefix = "下载已删除")
+        requestRepair(song, "下载已删除")
     }
 
     // ------------------------------------------------------------------ 自愈 / 提示
@@ -1078,7 +1113,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             )
             delay(14_000L)
             if (controller?.playbackState != Player.STATE_BUFFERING) return@launch
-            recover(prefix = "缓冲超时")
+            requestRepair(song, "缓冲超时")
         }
     }
 
@@ -1111,6 +1146,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         lastHealthPos = -1L
         lastHealthMoveAt = 0L
         idleSince = 0L
+        itemProgressed = false
     }
 
     private fun checkPlaybackHealth() {
@@ -1123,6 +1159,16 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             resetHealthTracking()
             return
         }
+
+        // 观察期：刚重取 / 刚换源 / 刚换歌，先让它自己起播，别一上来就判死
+        if (now < healthMuteUntil) {
+            trackPosition(connected, now)
+            return
+        }
+
+        // 已经提示换源或已放弃：停止一切自动判定，等用户操作
+        if (repairStage >= STAGE_GIVE_UP) return
+        if (_sourceSwitch.value != null) return
 
         // 1) 播放器停在 IDLE：prepare 没走完或者索引坏了
         if (connected.playbackState == Player.STATE_IDLE) {
@@ -1169,6 +1215,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     /** 记位置；返回当前位置。位置不动超过阈值时 [lastHealthMoveAt] 会一直停在原地。 */
     private fun trackPosition(connected: MediaController, now: Long): Long {
         val pos = connected.currentPosition.coerceAtLeast(0L)
+        if (pos >= 1_200L) itemProgressed = true
         if (pos != lastHealthPos) {
             lastHealthPos = pos
             lastHealthMoveAt = now
@@ -1179,94 +1226,140 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     }
 
     /**
-     * 判定一首歌放不出来：第一步同源重签重连，第二步才去找别的音源。
+     * 判定一首歌放不出来 → 交给修复预算（[requestRepair]）。
      * [reason] 同时用于给用户的提示，所以要用「人话」。
      */
     private fun onUnplayable(song: Song, reason: String, now: Long) {
-        if (silentKey != song.key) {
-            silentKey = song.key
-            silentAttempts = 0
-            silentHandledAt = 0L
-        }
         android.util.Log.d(
             "NovaHealth",
-            "unplayable reason=$reason song=${song.title} attempts=$silentAttempts " +
+            "unplayable reason=$reason song=${song.title} stage=$repairStage " +
                 "pos=${lastHealthPos} kbps=${AudioOutputMonitor.networkKbps()}",
         )
-        when {
-            silentAttempts == 0 -> {
-                silentAttempts = 1
-                silentHandledAt = now
-                recover(prefix = reason)
+        requestRepair(song, reason)
+    }
+
+    /**
+     * 修复预算的唯一入口（0.7.49）。
+     *
+     * 三件事保证「不反复折腾」：
+     * 1. 同一时刻只跑一个修复任务；正在修就直接忽略后续触发（看门狗每秒都会来）；
+     * 2. 每首歌最多两级：重取一次 → 提示换源一次，之后进入 GIVE_UP，本次会话不再自动动它；
+     * 3. 用户关掉换源提示 = 明确不要换，同样记 GIVE_UP。
+     *
+     * 换句话说：一首放不出来的歌，最多被"抢救"一次，然后一定会停下来等用户决定，
+     * 绝不会出现「重取 → 失败 → 再重取」把整条队列反复打断的情况。
+     */
+    private fun requestRepair(song: Song, reason: String) {
+        if (repairKey != song.key) resetRepair(song.key)
+        if (repairStage >= STAGE_GIVE_UP) return
+        // 已经有待确认的换源提示，或正在修：不重复触发
+        if (_sourceSwitch.value != null) return
+        if (repairJob?.isActive == true) return
+
+        when (repairStage) {
+            STAGE_NONE -> {
+                repairStage = STAGE_RERESOLVED
+                repairJob = scope.launch { repairOnce(song, reason) }
             }
-            silentAttempts == 1 && now - silentHandledAt >= SILENT_RETRY_GAP_MS -> {
-                silentAttempts = 2
-                silentHandledAt = now
-                scope.launch { offerFallback(song, reason) }
+            STAGE_RERESOLVED -> {
+                repairStage = STAGE_GIVE_UP
+                repairJob = scope.launch {
+                    val offered = offerFallback(song, reason)
+                    if (!offered) toast("$reason，这首暂时放不出来")
+                }
             }
         }
     }
 
     /**
-     * 自愈：丢掉失败的地址，重新签一条直链，从当前位置接着播。
+     * 重置修复预算（换歌、重新点歌、换源成功后调用）。
      *
-     * 缓存优先的曲目在这里会顺带「降级」成网络曲目（cachedQuality 置空），
-     * 因为残片已经证明不可靠；后面边播边补，补满了下次自然又走本地。
+     * [force] = false 时有个保护：同一首正在重取时，`replaceMediaItem` 会回调一次
+     * onMediaItemTransition，如果这里直接把 repairJob 掐掉，修复就停在了「已替换未 prepare」，
+     * 歌彻底不动了。所以同一首 + 正在修 → 只续观察期，不打断。
      */
-    private fun recover(prefix: String) {
+    private fun resetRepair(songKey: String?, force: Boolean = false) {
+        if (!force && songKey != null && songKey == repairKey &&
+            repairStage == STAGE_RERESOLVED && repairJob?.isActive == true
+        ) {
+            healthMuteUntil = SystemClock.elapsedRealtime() + HEALTH_MUTE_AFTER_REPAIR_MS
+            return
+        }
+        repairJob?.cancel()
+        repairJob = null
+        repairKey = songKey
+        repairStage = STAGE_NONE
+        healthMuteUntil = 0L
+    }
+
+    /**
+     * 同源重取：用新签的直链替换当前曲目，回到原来的位置。
+     *
+     * 只做**一次**。失败不会自己再来一遍，下一步由 [requestRepair] 的预算决定。
+     */
+    private suspend fun repairOnce(song: Song, reason: String) {
         val connected = controller ?: return
-        val song = _state.value.currentSong ?: return
+        bufferJob?.cancel()
+        // 修复本身要花时间：这段时间看门狗别再判死，否则就是自己打断自己
+        healthMuteUntil = SystemClock.elapsedRealtime() + HEALTH_MUTE_AFTER_REPAIR_MS
+
+        val position = connected.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = connected.playWhenReady
         val resolver = networkResolver
 
-        if (resolver == null || recoveringKey == song.key) {
-            // 同一首第二次失败：不再无脑重试，去别的音源找同款；找到就等用户点头
-            scope.launch { offerFallback(song, "${prefix}：这首放不了") }
+        if (resolver == null) {
+            // 没有网络层可用（比如纯本地场景）：直接给换源提示，没有就收手
+            repairStage = STAGE_GIVE_UP
+            val offered = offerFallback(song, "$reason：这首放不了")
+            if (!offered) toast("$reason，这首暂时放不出来")
             return
         }
 
-        val position = connected.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = connected.isPlaying
-        recoveringKey = song.key
-        bufferJob?.cancel()
-
-        scope.launch {
-            if (wasPlaying) {
-                toast(
-                    when {
-                        // 健康看门狗的三种原因都不是网络问题，别说成「重连中」
-                        prefix in HEALTH_REASONS -> "$prefix，重新取一次音频…"
-                        song.cachedQuality != null -> "缓存不全，改联网播…"
-                        else -> "网络不稳，重连中…"
-                    },
-                )
-            }
-            val url = runCatching { resolver(song) }.getOrNull()
-            if (url.isNullOrBlank()) {
-                // 原音源确实签不出地址了 → 先探同款，同款也没有才进入退避重试
-                val offered = offerFallback(song, if (wasPlaying) "连不上服务器" else null)
-                recoveringKey = null
-                if (!offered) scheduleAutoRetry(song)
-                return@launch
-            }
-            autoRetryCount = 0
-            val fresh = song.copy(uri = Uri.parse(url), streamUrl = url, cachedQuality = null, localPath = null, downloadedQuality = null)
-            val cIndex = controllerIndexOf(vIndex)
-            if (cIndex >= 0) {
-                win[cIndex] = WinItem(vIndex, fresh)
-                runCatching { connected.replaceMediaItem(cIndex, fresh.toMediaItem(settings.qualityValue)) }
-                runCatching { connected.seekTo(cIndex, position) }
-            }
-            if (vIndex in virtual.indices) {
-                virtual = virtual.toMutableList().apply { set(vIndex, fresh) }
-            }
-            runCatching { connected.prepare() }
-            if (wasPlaying) {
-                runCatching { connected.play() }
-                toast(if (song.cachedQuality != null) "已改联网播" else "已重连，继续播")
-            }
-            recoveringKey = null
-            syncState()
+        if (wasPlaying) {
+            toast(
+                when {
+                    reason in HEALTH_REASONS -> "$reason，重新取一次音频…"
+                    song.cachedQuality != null -> "缓存不全，改联网播…"
+                    else -> "网络不稳，重连中…"
+                },
+            )
         }
+
+        val url = runCatching { resolver(song) }.getOrNull()
+        if (url.isNullOrBlank()) {
+            // 原音源签不出地址：换源提示一次；没有同款就到此为止，不再无限退避重试
+            repairStage = STAGE_GIVE_UP
+            val offered = offerFallback(song, "$reason，连不上服务器")
+            if (!offered) toast("$reason，这首暂时放不出来")
+            return
+        }
+
+        autoRetryCount = 0
+        val fresh = song.copy(
+            uri = Uri.parse(url),
+            streamUrl = url,
+            cachedQuality = null,
+            localPath = null,
+            downloadedQuality = null,
+        )
+        val cIndex = controllerIndexOf(vIndex)
+        if (cIndex >= 0) {
+            win[cIndex] = WinItem(vIndex, fresh)
+            runCatching { connected.replaceMediaItem(cIndex, fresh.toMediaItem(settings.qualityValue)) }
+            runCatching { connected.seekTo(cIndex, position) }
+        }
+        if (vIndex in virtual.indices) {
+            virtual = virtual.toMutableList().apply { set(vIndex, fresh) }
+        }
+        // 重载之后重新计时，并给它一个观察期
+        resetHealthTracking()
+        healthMuteUntil = SystemClock.elapsedRealtime() + HEALTH_MUTE_AFTER_REPAIR_MS
+        runCatching { connected.prepare() }
+        if (wasPlaying) {
+            runCatching { connected.play() }
+            toast(if (song.cachedQuality != null) "已改联网播" else "已重连，继续播")
+        }
+        syncState()
     }
 
     /**
@@ -1286,21 +1379,6 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         val candidate = runCatching { finder(song) }.getOrNull() ?: return false
         _sourceSwitch.value = SourceSwitch(song, candidate)
         return true
-    }
-
-    /** 失败后按 6s / 12s / 18s 退避重试三次；换歌或用户主动操作时取消。 */
-    private fun scheduleAutoRetry(song: Song) {
-        if (autoRetryCount >= AUTO_RETRY_MAX) return
-        autoRetryJob?.cancel()
-        autoRetryCount += 1
-        val attempt = autoRetryCount
-        autoRetryJob = scope.launch {
-            delay(6_000L * attempt)
-            val current = _state.value.currentSong ?: return@launch
-            if (current.key != song.key) return@launch
-            if (controller?.isPlaying == true) return@launch
-            recover(prefix = "自动重试")
-        }
     }
 
     private fun cancelAutoRetry() {
@@ -1428,11 +1506,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         /** 签失败之后的冷却：这段时间不再试同一首。 */
         private const val FAIL_TTL_MS = 60 * 1000L
 
-        /** 断网后自动重试几次：退避 6s / 12s / 18s，够等到网络回来，又不会一直打接口。 */
-        private const val AUTO_RETRY_MAX = 3
-
-        /** 连续静音多久判定「这首放不出声」：5 秒。正常的静音前奏很少超过 3–4 秒。 */
-        private const val SILENT_TRIGGER_MS = 5_000L
+        /** 连续静音多久判定「这首放不出声」：6 秒。正常的静音前奏很少超过 3–4 秒。 */
+        private const val SILENT_TRIGGER_MS = 6_000L
 
         /** 起播后多久才开始判：解码器刚起、样本不足时的静音不算。 */
         private const val SILENT_MIN_POSITION_MS = 2_000L
@@ -1440,14 +1515,19 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         /** 缓冲区至少还有这么多才判无声：不够就是网速问题，不赖音源。 */
         private const val SILENT_MIN_AHEAD_MS = 1_500L
 
-        /** 同源重连之后再等多久仍静音才去找别的音源。 */
-        private const val SILENT_RETRY_GAP_MS = 20_000L
-
         /**
-         * 判定「进度不走 / 拿不到音频信息」的时间：6 秒。
-         * 比缓冲看门狗（6 秒提示、20 秒重连）短一点，0 秒 / 0 秒这种一眼就能看出来的先动手。
+         * 判定「进度不走 / 拿不到音频信息」的时间：8 秒。
+         * 留够 prepare 和起播的时间，避免正常歌刚点开就被判死。
          */
-        private const val STALL_TRIGGER_MS = 6_000L
+        private const val STALL_TRIGGER_MS = 8_000L
+
+        /** 刚重取 / 刚换源后的观察期：这段时间不做健康判定。 */
+        private const val HEALTH_MUTE_AFTER_REPAIR_MS = 8_000L
+
+        /** 修复预算的三级：没修过 → 重取过一次 → 给过换源提示（含用户拒绝），到此为止。 */
+        private const val STAGE_NONE = 0
+        private const val STAGE_RERESOLVED = 1
+        private const val STAGE_GIVE_UP = 2
 
         /** 健康看门狗给出的原因：这些都不是网络问题，提示文案要区别对待。 */
         private val HEALTH_REASONS = setOf("没有声音", "拿不到音频信息", "进度卡住", "播放器停住了")
