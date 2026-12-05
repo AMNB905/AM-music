@@ -165,7 +165,8 @@ fun PlayerScreen(
     }
 
     // ---- 歌曲封面修改（0.7.44）----
-    // 长按封面 → 选图片/视频 → 固定 1:1 裁剪 → 存进应用私有目录，只覆盖这一首歌。
+    // 长按封面 → 选图片 → 固定 1:1 裁剪 → 存进应用私有目录，只覆盖这一首歌。
+    // 0.7.45 起不再支持视频封面：TextureView 在不同机型上取景错位，图片走最稳。
     val context = LocalContext.current
     val coverStore = remember { CoverOverrideStore(context) }
     var customCover by remember(song?.key) {
@@ -181,19 +182,8 @@ fun PlayerScreen(
         val s = song
         if (uri != null && s != null) {
             coverScope.launch {
-                val file = withContext(Dispatchers.IO) { coverStore.importFile(uri, s.key, false) }
-                if (file != null) pendingCover = PendingCover(s.key, file.absolutePath, false)
-            }
-        }
-    }
-    val videoCoverPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri ->
-        val s = song
-        if (uri != null && s != null) {
-            coverScope.launch {
-                val file = withContext(Dispatchers.IO) { coverStore.importFile(uri, s.key, true) }
-                if (file != null) pendingCover = PendingCover(s.key, file.absolutePath, true)
+                val file = withContext(Dispatchers.IO) { coverStore.importFile(uri, s.key) }
+                if (file != null) pendingCover = PendingCover(s.key, file.absolutePath)
             }
         }
     }
@@ -202,7 +192,6 @@ fun PlayerScreen(
     if (pending != null) {
         CoverCropDialog(
             filePath = pending.path,
-            isVideo = pending.isVideo,
             initial = if (customCover?.songKey == pending.songKey) {
                 customCover?.transform ?: CoverTransform()
             } else {
@@ -210,7 +199,7 @@ fun PlayerScreen(
             },
             onDismiss = { pendingCover = null },
             onConfirm = { transform ->
-                coverStore.save(pending.songKey, pending.path, pending.isVideo, transform)
+                coverStore.save(pending.songKey, pending.path, transform)
                 customCover = coverStore.get(pending.songKey)
                 pendingCover = null
             },
@@ -224,7 +213,7 @@ fun PlayerScreen(
             text = {
                 Column {
                     Text(
-                        text = "换成自己的图片或视频，裁剪比例与原封面一致（1:1），只影响这一首歌。",
+                        text = "换成自己的图片，裁剪比例与原封面一致（1:1），只影响这一首歌。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -232,10 +221,6 @@ fun PlayerScreen(
                     CoverMenuRow("选择图片") {
                         showCoverMenu = false
                         imageCoverPicker.launch("image/*")
-                    }
-                    CoverMenuRow("选择视频") {
-                        showCoverMenu = false
-                        videoCoverPicker.launch("video/*")
                     }
                     if (customCover != null) {
                         CoverMenuRow("恢复默认封面") {
@@ -654,11 +639,10 @@ private fun formatSpeed(speed: Float): String {
     return text + "×"
 }
 
-/** 待裁剪的封面文件：选完图/视频先落盘，等用户在裁剪页点「完成」才真正生效。 */
+/** 待裁剪的封面文件：选完图先落盘，等用户在裁剪页点「完成」才真正生效。 */
 private data class PendingCover(
     val songKey: String,
     val path: String,
-    val isVideo: Boolean,
 )
 
 /** 封面来源菜单里的一行：整行可点、带按压反馈，和别的弹窗选项同一手感。 */

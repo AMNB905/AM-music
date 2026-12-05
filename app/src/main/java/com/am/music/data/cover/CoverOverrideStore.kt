@@ -1,7 +1,6 @@
 package com.am.music.data.cover
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.net.Uri
 import org.json.JSONObject
 import java.io.File
@@ -19,16 +18,17 @@ data class CoverTransform(
  *
  * 文件都复制进应用私有目录（`filesDir/covers/`），不长期持有相册的 content:// 权限：
  * 用户清相册、卸载图库都不影响播放页那张封面；卸载 App 时随私有目录一起清掉。
+ *
+ * 0.7.45 起只支持图片：0.7.44 的视频封面用 TextureView 播放，不同机型上取景会错位，
+ * 已整体移除；旧版本留下的 `.mp4` 文件在读取时当没配过封面处理并顺手清掉。
  */
 data class CustomCover(
     val songKey: String,
     val path: String,
-    val isVideo: Boolean,
     val transform: CoverTransform,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("path", path)
-        .put("video", isVideo)
         .put("scale", transform.scale.toDouble())
         .put("dx", transform.offsetX.toDouble())
         .put("dy", transform.offsetY.toDouble())
@@ -36,16 +36,21 @@ data class CustomCover(
     fun fileExists(): Boolean = runCatching { File(path).isFile }.getOrDefault(false)
 
     companion object {
-        fun fromJson(songKey: String, o: JSONObject): CustomCover = CustomCover(
-            songKey = songKey,
-            path = o.optString("path"),
-            isVideo = o.optBoolean("video"),
-            transform = CoverTransform(
-                scale = o.optDouble("scale", 1.0).toFloat(),
-                offsetX = o.optDouble("dx", 0.0).toFloat(),
-                offsetY = o.optDouble("dy", 0.0).toFloat(),
-            ),
-        )
+        fun fromJson(songKey: String, o: JSONObject): CustomCover? {
+            // 0.7.44 存的视频封面（video=true）直接视为无效
+            if (o.optBoolean("video")) return null
+            val path = o.optString("path")
+            if (path.isBlank()) return null
+            return CustomCover(
+                songKey = songKey,
+                path = path,
+                transform = CoverTransform(
+                    scale = o.optDouble("scale", 1.0).toFloat(),
+                    offsetX = o.optDouble("dx", 0.0).toFloat(),
+                    offsetY = o.optDouble("dy", 0.0).toFloat(),
+                ),
+            )
+        }
     }
 }
 
@@ -68,48 +73,34 @@ class CoverOverrideStore(private val context: Context) {
         val map = readMap()
         val o = map.optJSONObject(songKey) ?: return null
         val cover = CustomCover.fromJson(songKey, o)
-        if (cover.path.isBlank() || !cover.fileExists()) {
-            // 文件被系统清理（或用户清了存储）时静默回落到默认封面
+        if (cover == null || !cover.fileExists()) {
+            // 文件被系统清理（或用户清了存储 / 是旧版视频封面）时静默回落到默认封面
             map.remove(songKey)
             writeMap(map)
+            o.optString("path").takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
             return null
         }
         return cover
     }
 
-    /** 把用户选的图片/视频复制进私有目录，返回落盘后的文件。 */
-    fun importFile(uri: Uri, songKey: String, isVideo: Boolean): File? {
+    /** 把用户选的图片复制进私有目录，返回落盘后的文件。 */
+    fun importFile(uri: Uri, songKey: String): File? {
         val dir = File(context.filesDir, "covers").apply { mkdirs() }
-        val ext = if (isVideo) "mp4" else "jpg"
-        val target = File(dir, "${hash(songKey)}.$ext")
+        val target = File(dir, "${hash(songKey)}.jpg")
         val ok = runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
             } ?: return null
         }.isSuccess
         if (!ok) return null
-        // 同一首歌换格式（图 → 视频）时把另一种后缀的旧文件清掉
-        File(dir, "${hash(songKey)}.${if (isVideo) "jpg" else "mp4"}").delete()
+        // 顺手清掉旧版视频封面留下的 mp4
+        File(dir, "${hash(songKey)}.mp4").delete()
         return target
     }
 
-    /** 视频封面的首帧，用来做裁剪预览；拿不到就返回 null，预览退化成黑底。 */
-    fun videoFrame(path: String): Bitmap? = runCatching {
-        val retriever = android.media.MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(path)
-            retriever.getFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-        } finally {
-            runCatching { retriever.release() }
-        }
-    }.getOrNull()
-
-    fun save(songKey: String, path: String, isVideo: Boolean, transform: CoverTransform) {
+    fun save(songKey: String, path: String, transform: CoverTransform) {
         val map = readMap()
-        map.put(
-            songKey,
-            CustomCover(songKey, path, isVideo, transform).toJson(),
-        )
+        map.put(songKey, CustomCover(songKey, path, transform).toJson())
         writeMap(map)
     }
 

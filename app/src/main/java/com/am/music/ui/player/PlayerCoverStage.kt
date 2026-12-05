@@ -245,7 +245,7 @@ internal fun PlayerCoverStage(
                 },
                 label = "coverSwap",
             ) { current ->
-                // 有自定义封面就画用户那一张（图片或静音循环视频），否则照旧走专辑图。
+                // 有自定义封面就画用户那一张，否则照旧走专辑图（0.7.45 起只支持图片）。
                 // 两者尺寸/圆角/裁剪比例完全一致，换封面不会带动版式。
                 val custom = customCover?.takeIf { it.songKey == current.key }
                 if (custom != null) {

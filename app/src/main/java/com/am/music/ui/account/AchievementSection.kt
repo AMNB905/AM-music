@@ -62,14 +62,26 @@ fun AchievementSection(
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(refreshKey) {
-        loading = true
+        // 0.7.45：本地快照先上屏（收藏/歌单数取本地库，秒开），云端回来再整块替换。
+        // 以前这里无条件 loading=true 等网络，弱网下整块「正在统计…」，用户以为坏了。
+        if (stats == null) {
+            container.accountManager.localStats()?.let {
+                stats = it
+                visible = it.historyPublic
+                loading = false
+            }
+        }
+        if (stats == null) loading = true
         container.accountManager.profileStats()
             .onSuccess {
                 stats = it
                 visible = it.historyPublic
                 error = null
             }
-            .onFailure { error = "成就加载失败，下拉重试" }
+            .onFailure {
+                // 有本地数据就别用错误盖掉它：徽章照样能看，只是数字是上次同步的
+                if (stats == null) error = "成就加载失败，下拉重试"
+            }
         loading = false
     }
 

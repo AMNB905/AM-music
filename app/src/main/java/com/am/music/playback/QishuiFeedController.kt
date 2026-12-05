@@ -2,7 +2,6 @@ package com.am.music.playback
 
 import com.am.music.data.model.Song
 import com.am.music.data.online.OnlineMusicRepository
-import com.am.music.playback.PlaybackNotice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -21,6 +20,13 @@ import kotlinx.coroutines.withContext
  * - 另加一条周期兜底 tick：快进快切时 state 变化很密，但万一卡在阈值边界没触发，
  *   每 [TICK_MS] 也会补一次检查；
  * - 队列上下文被换掉（当前歌不在推荐流集合里）就自动退出，不污染正常播放。
+ *
+ * 0.7.45 两个修复：
+ * 1. **session 改成显式计数器**。以前靠 `fed.size / 6 + 1` 推——服务端那一轮返回的全是
+ *    已听过的歌（fresh 为空）时 `fed` 不增长，session 永远是同一个值，于是每次都拿回
+ *    同样 6 首：用户看到的就是「只有 6 首，切完再也不补」。现在每发一次请求就 +1，
+ *    这一轮全是重复就立刻换下一轮再要，连续几轮都不行才退避一会儿。
+ * 2. **新歌接到队尾**（[PlaybackManager.appendToQueue]），不再插到当前歌后面。
  */
 class QishuiFeedController(
     private val playbackManager: PlaybackManager,
@@ -30,6 +36,13 @@ class QishuiFeedController(
     private var active = false
     private val fed = mutableListOf<Song>()
     private var inFlight = false
+
+    /** 推荐流会话轮次：每次请求都自增，不再从 fed 大小反推。 */
+    private var session = 1
+
+    /** 连续几轮都拿不到新歌时先歇一会儿，别每 8 秒打一趟接口。 */
+    private var cooldownUntil = 0L
+    private var emptyRounds = 0
 
     init {
         scope.launch {
@@ -56,7 +69,10 @@ class QishuiFeedController(
         inFlight = true
         scope.launch {
             try {
-                val songs = fetch(emptyList(), 1)
+                session = 1
+                emptyRounds = 0
+                cooldownUntil = 0L
+                val songs = fetch(emptyList(), session)
                 if (songs.isNullOrEmpty()) {
                     withContext(Dispatchers.Main) { onError("推荐流暂时取不到，检查网络") }
                     return@launch
@@ -76,6 +92,8 @@ class QishuiFeedController(
 
     private fun check(state: PlaybackState) {
         if (!active) return
+        if (inFlight) return
+        if (System.currentTimeMillis() < cooldownUntil) return
         val current = state.currentSong
         // 用户去播别的歌（队列里已经没有推荐流成员）→ 退出续载，别把推荐混进正常队列
         if (current != null && fed.none { it.key == current.key }) {
@@ -83,21 +101,35 @@ class QishuiFeedController(
             return
         }
         val remaining = state.queue.size - state.currentIndex - 1
-        if (remaining > PREFETCH_THRESHOLD || inFlight) return
+        if (remaining > PREFETCH_THRESHOLD) return
         inFlight = true
         scope.launch {
             try {
-                val added = fetch(fed.map { it.id }, fed.size / FEED_BATCH + 1)
-                if (!added.isNullOrEmpty()) {
-                    // 只接真正的新歌：服务端偶发重复时不去重会污染队列去重逻辑
-                    val known = fed.map { it.key }.toSet()
-                    val fresh = added.filter { it.key !in known }
-                    if (fresh.isNotEmpty()) {
-                        fed.addAll(fresh)
-                        playbackManager.playNextAll(fresh)
-                        PlaybackNotice.brief("已续载 ${fresh.size} 首推荐")
-                    }
+                val known = fed.mapTo(HashSet()) { it.key }
+                var fresh = emptyList<Song>()
+                var round = 0
+                // 同一 session 返回的永远同一批：只要全是重复就换下一轮再要，最多 [MAX_ROUNDS] 轮
+                while (round < MAX_ROUNDS) {
+                    session += 1
+                    round += 1
+                    val added = fetch(fed.map { it.id }, session)
+                    if (added.isNullOrEmpty()) break
+                    fresh = added.filter { it.key !in known }
+                    if (fresh.isNotEmpty()) break
                 }
+                if (fresh.isEmpty()) {
+                    emptyRounds += 1
+                    // 连续 3 次都补不到：退避 60 秒，避免空转打接口；之后 tick 会自然重试
+                    if (emptyRounds >= 3) {
+                        cooldownUntil = System.currentTimeMillis() + COOLDOWN_MS
+                        emptyRounds = 0
+                    }
+                    return@launch
+                }
+                emptyRounds = 0
+                fed.addAll(fresh)
+                playbackManager.appendToQueue(fresh)
+                PlaybackNotice.brief("已续载 ${fresh.size} 首推荐")
             } finally {
                 inFlight = false
             }
@@ -122,10 +154,15 @@ class QishuiFeedController(
     }
 
     private companion object {
-        const val FEED_BATCH = 6
         const val PREFETCH_THRESHOLD = 3
         const val INITIAL_ATTEMPTS = 3
         const val RETRY_DELAY_MS = 1200L
+
+        /** 一轮全是重复时最多连着换几轮 session（每轮 6 首，3 轮够抽到新的了）。 */
+        const val MAX_ROUNDS = 3
+
+        /** 连续多轮补不到新歌后的冷却时间。 */
+        const val COOLDOWN_MS = 60_000L
 
         /** 兜底 tick 周期：比轮询阈值松，只为补漏，不制造额外请求。 */
         const val TICK_MS = 8_000L

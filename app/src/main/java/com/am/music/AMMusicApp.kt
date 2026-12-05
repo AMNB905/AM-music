@@ -165,6 +165,11 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
             }
         }
 
+        // 0.7.45 多音源兜底：QQ 的歌放不出来时，去网易/汽水/波点找同款，
+        // 找到就由播放页弹窗问用户「要不要切过去」，不擅自替用户换版本。
+        val fallbackFinder = com.am.music.data.online.SongFallbackFinder(onlineMusicRepository)
+        playbackManager.fallbackFinder = { song -> fallbackFinder.find(song) }
+
         // 下载也要一条「当下有效」的直链：下载可能几分钟后才开始下一档，
         // 复用播放直链缓存容易撞上过期地址。下档位不同，键也不同。
         downloadsRepository.urlProvider = { song, quality ->

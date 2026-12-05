@@ -302,8 +302,49 @@ class AccountManager(
 
     suspend fun markChatRead(toUsername: String): Result<Unit> = guarded { api.markChatRead(it, toUsername) }
 
-    /** 我的听歌成就（徽章 / 统计 / Top 榜单）。 */
+    /** 我的听歌成就（徽章 / 统计 / Top 榜单）。成功一次就落盘做本地快照。 */
     suspend fun profileStats(): Result<UserStats> = guarded { api.profileStats(it) }
+        .onSuccess { cacheStats(it) }
+
+    /**
+     * 成就的「本地秒开」版本（0.7.45）。
+     *
+     * 顺序：上次云端快照 → 用本地收藏/歌单数 + 注册天数覆盖 → 重算徽章。
+     * 从没成功拉过（新装/刚登录）返回 null，由 UI 决定显示什么。
+     */
+    suspend fun localStats(): UserStats? {
+        val base = readStatsCache() ?: return null
+        val favorites = runCatching { favoritesRepository.allFavorites().size }.getOrNull()
+        val playlists = runCatching { playlistRepository.playlistsOnce().size }.getOrNull()
+        val days = runCatching {
+            val created = _session.value?.createdAt.orEmpty()
+            if (created.isBlank()) return@runCatching null
+            val start = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(created.take(19))
+            if (start == null) null else {
+                ((System.currentTimeMillis() - start.time) / 86_400_000L).toInt().coerceAtLeast(0)
+            }
+        }.getOrNull()
+        return StatsCodec.patchLocal(base, favorites, playlists, days)
+    }
+
+    private fun cacheStats(stats: UserStats) {
+        runCatching {
+            prefs.edit().putString(statsCacheKey(), StatsCodec.toJson(stats).toString()).apply()
+        }
+    }
+
+    private fun readStatsCache(): UserStats? = runCatching {
+        val raw = prefs.getString(statsCacheKey(), null) ?: return null
+        UserStats.fromJson(JSONObject(raw))
+    }.getOrNull()
+
+    /** 按 uid 分开存：换号登录不能读到上一个人的成就。 */
+    private fun statsCacheKey(): String {
+        val id = _session.value?.id ?: return "stats_cache_anon"
+        return "stats_cache_$id"
+    }
 
     /** 他人公开主页（游客也能看：没有会话就按未登录口径请求）。 */
     suspend fun publicProfile(username: String): Result<PublicProfile> = withContext(Dispatchers.IO) {

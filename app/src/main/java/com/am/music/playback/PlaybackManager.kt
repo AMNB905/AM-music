@@ -129,6 +129,51 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     /** 队列补料的解析出口：把一首「还没有地址」的候选曲解析成可入队的曲目。 */
     var queueResolver: (suspend (Song) -> Song?)? = null
 
+    /**
+     * 同款兜底探测（0.7.45）：当前音源放不出来时，去别的音源找同一首歌。
+     * 找到的是**已解析好直链**的 Song；找不到返回 null。
+     */
+    var fallbackFinder: (suspend (Song) -> Song?)? = null
+
+    /** 找到可切的同款时挂在这里，由 UI 弹窗问用户（不自动切）。 */
+    data class SourceSwitch(val current: Song, val candidate: Song)
+
+    private val _sourceSwitch = MutableStateFlow<SourceSwitch?>(null)
+    val sourceSwitch: StateFlow<SourceSwitch?> = _sourceSwitch.asStateFlow()
+
+    /** 用户暂时不想切：关掉提示，这一首继续按原音源重试。 */
+    fun dismissSourceSwitch() {
+        _sourceSwitch.value = null
+    }
+
+    /** 用户确认切换：就地把当前曲目换成另一个音源的同款，从原位置续播。 */
+    fun acceptSourceSwitch() {
+        val suggestion = _sourceSwitch.value ?: return
+        _sourceSwitch.value = null
+        val connected = controller ?: return
+        val onStage = _state.value.currentSong ?: return
+        // 等待确认期间用户可能已经切歌，那就只丢掉这条提示
+        if (onStage.key != suggestion.current.key) return
+
+        val candidate = suggestion.candidate
+        val position = connected.currentPosition.coerceAtLeast(0L)
+        val cIndex = controllerIndexOf(vIndex)
+        if (cIndex >= 0) {
+            win[cIndex] = WinItem(vIndex, candidate)
+            runCatching { connected.replaceMediaItem(cIndex, candidate.toMediaItem(settings.qualityValue)) }
+            runCatching { connected.seekTo(cIndex, position) }
+        }
+        if (vIndex in virtual.indices) {
+            virtual = virtual.toMutableList().apply { set(vIndex, candidate) }
+        }
+        runCatching { connected.prepare() }
+        runCatching { connected.play() }
+        recoveringKey = null
+        cancelAutoRetry()
+        syncState()
+        toast("已切到${candidate.platform?.label ?: "其他音源"}")
+    }
+
     /** 已经在为哪首歌重连；同一首只自救一次，避免报错→重连→再报错地转圈。 */
     private var recoveringKey: String? = null
 
@@ -155,6 +200,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
                 vIndex = item.vIndex
                 recoveringKey = null
                 bufferJob?.cancel()
+                // 已经换歌了，上一条「要不要切音源」的提问就不再成立
+                _sourceSwitch.value = null
             }
             syncState()
             kickFill()
@@ -788,34 +835,28 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     }
 
     /**
-     * 批量插队：按顺序逐个 resolve，依次接到当前曲目后面，不打断播放。
-     * 推荐流续载专用：「正在播队尾时新一批到位」——把它们接上，避免一批播完
-     * 绕回第一首（列表循环）。已在队列里的歌直接跳过，不重复插。
+     * 批量续载：把新一批**接到队列末尾**（不是当前歌后面）。
+     *
+     * 汽水推荐流用这一条。以前实现是「插到当前曲目后面」（`insertV = vIndex + 1`），
+     * 用户正在听第 3 首，新拉到的 6 首直接顶到第 4 首开始，把原本排好的歌全挤到后面——
+     * 听感上就是「新歌乱插队」。现在只往后接，顺序永远是你看到的那个顺序。
+     *
+     * 只动虚拟队列，不当场逐首签直链：窗口补料（[kickFill]）会按需把队尾几首签好，
+     * 既不浪费请求，也不会因为某首签不出来卡住整批。
      */
-    fun playNextAll(songs: List<Song>) {
+    fun appendToQueue(songs: List<Song>) {
         if (songs.isEmpty()) return
-        if (vIndex < 0) {
+        if (vIndex < 0 || virtual.isEmpty()) {
             playContext(songs, 0)
             return
         }
-        scope.launch {
-            var insertV = vIndex + 1          // 虚拟队列插入位置，随插入递增
-            var insertC = controllerIndexOf(vIndex) + 1  // controller 窗口插入位置
-            for (song in songs) {
-                val resolved = resolveOne(song) ?: continue
-                if (virtual.any { it.key == resolved.key }) continue
-                virtual = virtual.toMutableList().apply { add(insertV, resolved) }
-                reindexWindowByKey()
-                val connected = controller ?: break
-                if (insertC >= 0 && insertC <= win.size) {
-                    win.add(insertC, WinItem(insertV, resolved))
-                    runCatching { connected.addMediaItems(insertC, listOf(resolved.toMediaItem(settings.qualityValue))) }
-                    insertC++
-                }
-                insertV++
-            }
-            if (insertV > vIndex + 1) syncState()
-        }
+        val known = virtual.mapTo(HashSet()) { it.key }
+        val fresh = songs.filter { it.key !in known }
+        if (fresh.isEmpty()) return
+        virtual = virtual + fresh
+        reindexWindowByKey()
+        syncState()
+        kickFill()
     }
 
     fun clearQueue() {
@@ -1004,7 +1045,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         val resolver = networkResolver
 
         if (resolver == null || recoveringKey == song.key) {
-            toast("$prefix：这首放不了")
+            // 同一首第二次失败：不再无脑重试，去别的音源找同款；找到就等用户点头
+            scope.launch { offerFallback(song, "${prefix}：这首放不了") }
             return
         }
 
@@ -1019,9 +1061,10 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             }
             val url = runCatching { resolver(song) }.getOrNull()
             if (url.isNullOrBlank()) {
-                if (wasPlaying) toast("连不上服务器，稍后自动再试")
+                // 原音源确实签不出地址了 → 先探同款，同款也没有才进入退避重试
+                val offered = offerFallback(song, if (wasPlaying) "连不上服务器" else null)
                 recoveringKey = null
-                scheduleAutoRetry(song)
+                if (!offered) scheduleAutoRetry(song)
                 return@launch
             }
             autoRetryCount = 0
@@ -1043,6 +1086,25 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             recoveringKey = null
             syncState()
         }
+    }
+
+    /**
+     * 探测并提示切换音源。
+     *
+     * 返回 true = 找到了同款并且已经弹窗（调用方不要再排重试，等用户决定）；
+     * 返回 false = 别的音源也没有，调用方按原计划退避重试。
+     * [prefix] 是给用户看的一句原因，null 表示不用解释（已经提示过）。
+     */
+    private suspend fun offerFallback(song: Song, prefix: String?): Boolean {
+        val finder = fallbackFinder ?: return false
+        if (song.platform == null) {
+            prefix?.let { toast("$it：本地文件读不出来") }
+            return false
+        }
+        prefix?.let { toast("$it，正在找其他音源…") }
+        val candidate = runCatching { finder(song) }.getOrNull() ?: return false
+        _sourceSwitch.value = SourceSwitch(song, candidate)
+        return true
     }
 
     /** 失败后按 6s / 12s / 18s 退避重试三次；换歌或用户主动操作时取消。 */

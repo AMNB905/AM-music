@@ -634,6 +634,33 @@ fun AMMusicRoot(container: AppContainer) {
         )
     }
 
+    // 0.7.45：原音源放不出来、别的音源有同款 → 问一句要不要切（不自动切）
+    val sourceSwitch by container.playbackManager.sourceSwitch.collectAsStateWithLifecycle()
+    sourceSwitch?.let { suggestion ->
+        val from = suggestion.current.platform?.label ?: "当前音源"
+        val to = suggestion.candidate.platform?.label ?: "其他音源"
+        AmAlertDialog(
+            onDismissRequest = { container.playbackManager.dismissSourceSwitch() },
+            title = { Text("换一个音源试试？", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Text(
+                    "「${suggestion.current.title}」在 $from 放不出来，在 $to 找到了同一首。切换后从当前位置继续播。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { container.playbackManager.acceptSourceSwitch() }) {
+                    Text("切到$to")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { container.playbackManager.dismissSourceSwitch() }) {
+                    Text("不切换")
+                }
+            },
+        )
+    }
+
     if (showPermissionSettings) {
         AmAlertDialog(
             onDismissRequest = { showPermissionSettings = false },
