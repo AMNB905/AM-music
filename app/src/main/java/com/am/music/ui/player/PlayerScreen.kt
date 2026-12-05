@@ -168,7 +168,8 @@ fun PlayerScreen(
     // 长按封面 → 选图片 → 固定 1:1 裁剪 → 存进应用私有目录，只覆盖这一首歌。
     // 0.7.45 起不再支持视频封面：TextureView 在不同机型上取景错位，图片走最稳。
     val context = LocalContext.current
-    val coverStore = remember { CoverOverrideStore(context) }
+    // 0.7.46：进程内单例，保存后通过 StateFlow 广播，迷你条/队列/列表/通知一起换图
+    val coverStore = remember(context) { CoverOverrideStore.of(context) }
     var customCover by remember(song?.key) {
         mutableStateOf(song?.let { coverStore.get(it.key) })
     }
@@ -202,6 +203,8 @@ fun PlayerScreen(
                 coverStore.save(pending.songKey, pending.path, transform)
                 customCover = coverStore.get(pending.songKey)
                 pendingCover = null
+                // 正在播的就是这首：让通知栏、锁屏的封面也换成新图
+                container.playbackManager.refreshArtwork(pending.songKey)
             },
         )
     }
@@ -227,6 +230,7 @@ fun PlayerScreen(
                             coverStore.clear(song.key)
                             customCover = null
                             showCoverMenu = false
+                            container.playbackManager.refreshArtwork(song.key)
                         }
                     }
                 }

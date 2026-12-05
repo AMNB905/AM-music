@@ -42,3 +42,4 @@ Desktop.ini
 
 # Kotlin 编译器会话临时文件
 .kotlin/
+releases/*.bak*

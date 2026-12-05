@@ -5,6 +5,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.UnstableApi
+import com.am.music.data.cover.CoverOverrideStore
 import com.am.music.data.model.Song
 
 /**
@@ -15,9 +16,12 @@ import com.am.music.data.model.Song
  *
  * 带 [Song.cachedQuality] 的曲目表示「整首已落在本地」：这时用占位 uri + 与缓存
  * 档位一致的 cacheKey，播放器直接读磁盘，既不解析直链也不回源（离线也能放）。
+ *
+ * 封面优先取用户自定义的那张（0.7.46）：通知栏、锁屏、车机都用同一张图。
  */
 @OptIn(UnstableApi::class)
 internal fun Song.toMediaItem(quality: String?): MediaItem {
+    val artwork = CoverOverrideStore.artworkFor(key) ?: albumArtUri
     // 已下载：uri 就是本地文件，既不读缓存占位地址，也别再往播放缓存里抄一份
     if (downloadedQuality != null && localPath != null) {
         return MediaItem.Builder()
@@ -28,7 +32,7 @@ internal fun Song.toMediaItem(quality: String?): MediaItem {
                     .setTitle(title)
                     .setArtist(artist)
                     .setAlbumTitle(album)
-                    .setArtworkUri(albumArtUri)
+                    .setArtworkUri(artwork)
                     .build()
             )
             .build()
@@ -50,7 +54,7 @@ internal fun Song.toMediaItem(quality: String?): MediaItem {
                 .setTitle(title)
                 .setArtist(artist)
                 .setAlbumTitle(album)
-                .setArtworkUri(albumArtUri)
+                .setArtworkUri(artwork)
                 .build()
         )
         .build()

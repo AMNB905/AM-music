@@ -17,9 +17,18 @@ import com.am.music.data.island.IslandPrefs
 import com.am.music.service.DynamicIslandService
 import com.am.music.service.FloatingLyricsService
 import com.am.music.ui.AMMusicRoot
+import com.am.music.ui.navigation.ExternalNavigation
 import com.am.music.ui.theme.AMMusicTheme
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        /**
+         * 通知 / 灵动岛点击时带上的标记：直接进播放页。
+         * 不带它（比如桌面图标启动）就按正常首页进入。
+         */
+        const val EXTRA_OPEN_PLAYER = "com.am.music.extra.OPEN_PLAYER"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +47,7 @@ class MainActivity : ComponentActivity() {
         val container = (application as AMMusicApp).container
         ensureIslandRunning()
         ensureFloatingLyricsRunning()
+        handleOpenPlayerIntent(intent)
         setContent {
             val themeMode by container.settingsRepository.themeMode.collectAsStateWithLifecycle()
             val accentArgb by container.settingsRepository.accentColor.collectAsStateWithLifecycle()
@@ -53,6 +63,25 @@ class MainActivity : ComponentActivity() {
                 AMMusicRoot(container = container)
             }
         }
+    }
+
+    /**
+     * 从系统媒体通知 / 灵动岛点回来：直接打开播放页。
+     *
+     * 热启动走 [onNewIntent]，冷启动走 onCreate 里这一次；两条路都收敛到这里。
+     * 消费掉 extra，避免旋转屏幕重新走 onCreate 时又往播放页推一次。
+     */
+    private fun handleOpenPlayerIntent(intent: Intent?) {
+        val wantsPlayer = intent?.getBooleanExtra(EXTRA_OPEN_PLAYER, false) == true
+        if (!wantsPlayer) return
+        intent?.removeExtra(EXTRA_OPEN_PLAYER)
+        ExternalNavigation.requestOpenPlayer()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenPlayerIntent(intent)
     }
 
     /**

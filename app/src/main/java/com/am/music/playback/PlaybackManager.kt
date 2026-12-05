@@ -141,6 +141,25 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     private val _sourceSwitch = MutableStateFlow<SourceSwitch?>(null)
     val sourceSwitch: StateFlow<SourceSwitch?> = _sourceSwitch.asStateFlow()
 
+    /**
+     * 自定义封面改了（或恢复默认）：把**正在播**的那首重建一次 MediaItem。
+     *
+     * 通知栏 / 锁屏 / 车机读的是 MediaMetadata 里的 artworkUri，只改 UI 不会跟着变。
+     * 媒体地址没变，重建只换元数据；位置用 seek 还原，听感上最多几十毫秒的换手。
+     * 正在播别的歌时什么都不做——那一首下次重建自然会带上它自己的封面。
+     */
+    fun refreshArtwork(songKey: String) {
+        val connected = controller ?: return
+        val cIndex = controllerIndexOf(vIndex)
+        if (cIndex < 0 || win.getOrNull(cIndex)?.song?.key != songKey) return
+        val song = win[cIndex].song
+        val position = connected.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = connected.isPlaying
+        runCatching { connected.replaceMediaItem(cIndex, song.toMediaItem(settings.qualityValue)) }
+        runCatching { connected.seekTo(cIndex, position) }
+        if (wasPlaying) runCatching { connected.play() }
+    }
+
     /** 用户暂时不想切：关掉提示，这一首继续按原音源重试。 */
     fun dismissSourceSwitch() {
         _sourceSwitch.value = null

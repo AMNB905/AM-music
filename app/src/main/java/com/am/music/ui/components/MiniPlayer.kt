@@ -262,6 +262,7 @@ fun MiniPlayer(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AlbumArt(
                             uri = current.albumArtUri,
+                            songKey = current.key,
                             size = 38.dp,
                             shape = RoundedCornerShape(2.dp),
                         )

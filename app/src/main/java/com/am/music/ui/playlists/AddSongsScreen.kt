@@ -94,7 +94,7 @@ fun AddSongsScreen(
                         .padding(horizontal = 24.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AlbumArt(uri = song.albumArtUri, size = 48.dp)
+                    AlbumArt(uri = song.albumArtUri, size = 48.dp, songKey = song.key)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(

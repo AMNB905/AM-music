@@ -115,6 +115,7 @@ import com.am.music.ui.components.AmAlertDialog
 import com.am.music.ui.components.LocalBottomBarInset
 import com.am.music.ui.island.IslandNavigator
 import com.am.music.ui.navigation.AppNavGraph
+import com.am.music.ui.navigation.ExternalNavigation
 import com.am.music.ui.onboarding.OnboardingAction
 import com.am.music.ui.onboarding.OnboardingOverlay
 import com.am.music.ui.onboarding.OnboardingSignal
@@ -192,6 +193,15 @@ fun AMMusicRoot(container: AppContainer) {
     // 岛先拉起 Activity、再要求跳播放页的情况：这里一次性消费
     LaunchedEffect(navController) {
         if (IslandNavigator.consumePendingOpenPlayer()) {
+            navController.navigate(Screen.Player.route) { launchSingleTop = true }
+        }
+    }
+
+    // 系统媒体通知 / 灵动岛点击（0.7.46）：带 OPEN_PLAYER 标记拉起 Activity 后，
+    // 直接落到播放页，而不是停在首页再让用户自己点小播放条。
+    val openPlayerRequest by ExternalNavigation.openPlayer.collectAsStateWithLifecycle()
+    LaunchedEffect(openPlayerRequest) {
+        if (openPlayerRequest > 0) {
             navController.navigate(Screen.Player.route) { launchSingleTop = true }
         }
     }

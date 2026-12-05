@@ -77,6 +77,7 @@ internal fun ClearScreenPlayer(
         } else {
             AlbumArt(
                 uri = song.albumArtUri,
+                songKey = song.key,
                 size = side,
                 shape = RoundedCornerShape(3.dp),
             )

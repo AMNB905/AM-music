@@ -1,5 +1,6 @@
 package com.am.music.playback
 
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
@@ -31,6 +32,11 @@ class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private companion object {
+        /** 通知点击的 PendingIntent 请求码，固定值保证重复 getActivity 复用同一个。 */
+        const val REQ_OPEN_PLAYER = 7101
+    }
 
     /** 定时关闭看门狗与渐隐用的主线程调度器（服务主线程 = 播放器所属线程）。 */
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -153,6 +159,7 @@ class PlaybackService : MediaSessionService() {
             (application as AMMusicApp).container.playbackManager
         }
         session = MediaSession.Builder(this, player)
+            .setSessionActivity(openPlayerIntent())
             .setCallback(object : MediaSession.Callback {
                 override fun onPlayerCommandRequest(
                     session: MediaSession,
@@ -206,6 +213,28 @@ class PlaybackService : MediaSessionService() {
     private fun handleAudioFocus(context: android.content.Context): Boolean = runCatching {
         !(context.applicationContext as AMMusicApp).container.settingsRepository.mixWithOthersValue
     }.getOrDefault(true)
+
+    /**
+     * 点系统媒体通知 / 灵动岛 / 锁屏封面时打开什么（0.7.46）。
+     *
+     * 带 [com.am.music.MainActivity.EXTRA_OPEN_PLAYER]，Activity 收到就直接落到播放页。
+     * CLEAR_TOP + SINGLE_TOP 保证 App 已在前台时只回调 onNewIntent，不再叠一个 Activity。
+     */
+    private fun openPlayerIntent(): PendingIntent {
+        val intent = Intent(this, com.am.music.MainActivity::class.java)
+            .putExtra(com.am.music.MainActivity.EXTRA_OPEN_PLAYER, true)
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            )
+        return PendingIntent.getActivity(
+            this,
+            REQ_OPEN_PLAYER,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 

@@ -78,6 +78,7 @@ fun SongItem(
         ) {
             AlbumArt(
                 uri = song.albumArtUri,
+                songKey = song.key,
                 size = 44.dp,
                 shape = RoundedCornerShape(2.dp),
             )

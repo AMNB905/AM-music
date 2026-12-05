@@ -131,6 +131,7 @@ internal fun PlayerCoverStage(
             val p = dragFraction
             AlbumArt(
                 uri = prevSong.albumArtUri,
+                songKey = prevSong.key,
                 size = 236.dp,
                 shape = RoundedCornerShape(3.dp),
                 modifier = Modifier
@@ -150,6 +151,7 @@ internal fun PlayerCoverStage(
             val p = -dragFraction
             AlbumArt(
                 uri = nextSong.albumArtUri,
+                songKey = nextSong.key,
                 size = 236.dp,
                 shape = RoundedCornerShape(3.dp),
                 modifier = Modifier
@@ -258,6 +260,7 @@ internal fun PlayerCoverStage(
                 } else {
                     AlbumArt(
                         uri = current.albumArtUri,
+                        songKey = current.key,
                         size = 260.dp,
                         shape = RoundedCornerShape(3.dp),
                         // 播放中让封面极缓推近（14 秒一个来回），静止的图也有气息

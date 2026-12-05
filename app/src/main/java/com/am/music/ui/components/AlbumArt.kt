@@ -32,7 +32,27 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import androidx.compose.runtime.collectAsState
+import com.am.music.data.cover.CoverOverrideStore
+import com.am.music.data.cover.CustomCover
+import com.am.music.ui.player.CustomCoverArt
 import com.am.music.ui.theme.Motion
+
+/**
+ * 订阅「这首歌有没有自定义封面」（0.7.46）。
+ *
+ * 以前只有播放页自己读一次 prefs，改完封面要杀进程才全局刷新。
+ * 现在统一从这里拿，保存/恢复默认会通过 [CoverOverrideStore.covers] 广播，
+ * 所有用到它的地方（迷你条、队列、歌单、播放页）一起重组。
+ */
+@Composable
+fun rememberCustomCover(songKey: String?): CustomCover? {
+    if (songKey == null) return null
+    val context = LocalContext.current
+    val store = remember(context) { CoverOverrideStore.of(context) }
+    val covers by store.covers.collectAsState()
+    return covers[songKey]
+}
 
 @Composable
 fun AlbumArt(
@@ -44,7 +64,13 @@ fun AlbumArt(
     // 静态图放在那儿本来一动不动，加一层几乎察觉不到的镜头推进，
     // 画面就从「一张图」变成「一个镜头」。列表小图不开，开了一屏都在晃。
     drift: Boolean = false,
+    // 传了 songKey 就先查自定义封面：换封面后这里会跟着立刻换图
+    songKey: String? = null,
 ) {
+    rememberCustomCover(songKey)?.let { cover ->
+        CustomCoverArt(cover = cover, size = size, shape = shape, modifier = modifier)
+        return
+    }
     Box(
         modifier = modifier
             .size(size)

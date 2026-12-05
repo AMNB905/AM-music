@@ -2,6 +2,9 @@ package com.am.music.data.cover
 
 import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -35,6 +38,8 @@ data class CustomCover(
 
     fun fileExists(): Boolean = runCatching { File(path).isFile }.getOrDefault(false)
 
+    fun fileUri(): Uri = Uri.fromFile(File(path))
+
     companion object {
         fun fromJson(songKey: String, o: JSONObject): CustomCover? {
             // 0.7.44 存的视频封面（video=true）直接视为无效
@@ -55,33 +60,41 @@ data class CustomCover(
 }
 
 /**
- * 播放页「歌曲封面修改」的本地存储。
+ * 「歌曲封面修改」的本地存储（0.7.46 起是**进程内单例**）。
  *
  * 只按 songKey 存一条覆盖：同一首歌换了图再换就等于替换，恢复默认就删掉这一条。
  * 数据量很小（一条几十字节 + 一个文件），用 SharedPreferences 足够，不引数据库。
+ *
+ * 为什么做成单例 + [StateFlow]：以前只有播放页自己 `get()` 一次，改完封面后
+ * 迷你播放器、队列、歌单列表、通知栏还是旧图，得杀进程重进才刷新。
+ * 现在「谁改谁广播」，所有展示封面的地方订阅同一份 map，改完当场全局生效。
  */
-class CoverOverrideStore(private val context: Context) {
+class CoverOverrideStore private constructor(private val context: Context) {
 
-    private companion object {
-        const val PREFS = "am_custom_covers"
-        const val KEY_MAP = "covers"
+    companion object {
+        private const val PREFS = "am_custom_covers"
+        private const val KEY_MAP = "covers"
+
+        @Volatile
+        private var instance: CoverOverrideStore? = null
+
+        /** 全进程唯一实例；所有页面拿到的都是同一份数据。 */
+        fun of(context: Context): CoverOverrideStore =
+            instance ?: synchronized(this) {
+                instance ?: CoverOverrideStore(context.applicationContext).also { instance = it }
+            }
+
+        /** 给播放内核用：某首歌当前的自定义封面文件（没有就 null）。 */
+        fun artworkFor(songKey: String): Uri? = instance?.get(songKey)?.fileUri()
     }
 
     private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun get(songKey: String): CustomCover? {
-        val map = readMap()
-        val o = map.optJSONObject(songKey) ?: return null
-        val cover = CustomCover.fromJson(songKey, o)
-        if (cover == null || !cover.fileExists()) {
-            // 文件被系统清理（或用户清了存储 / 是旧版视频封面）时静默回落到默认封面
-            map.remove(songKey)
-            writeMap(map)
-            o.optString("path").takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
-            return null
-        }
-        return cover
-    }
+    /** songKey → 自定义封面。UI 订阅它，保存/清除后整棵树自动重组。 */
+    private val _covers = MutableStateFlow(load())
+    val covers: StateFlow<Map<String, CustomCover>> = _covers.asStateFlow()
+
+    fun get(songKey: String): CustomCover? = _covers.value[songKey]
 
     /** 把用户选的图片复制进私有目录，返回落盘后的文件。 */
     fun importFile(uri: Uri, songKey: String): File? {
@@ -99,25 +112,45 @@ class CoverOverrideStore(private val context: Context) {
     }
 
     fun save(songKey: String, path: String, transform: CoverTransform) {
-        val map = readMap()
-        map.put(songKey, CustomCover(songKey, path, transform).toJson())
-        writeMap(map)
+        val cover = CustomCover(songKey, path, transform)
+        publish(_covers.value.toMutableMap().apply { put(songKey, cover) })
     }
 
     fun clear(songKey: String) {
-        val map = readMap()
-        val old = map.optJSONObject(songKey)
-        map.remove(songKey)
-        writeMap(map)
-        old?.optString("path")?.takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
+        val old = _covers.value[songKey]
+        publish(_covers.value.toMutableMap().apply { remove(songKey) })
+        old?.path?.takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
     }
 
-    private fun readMap(): JSONObject = runCatching {
-        JSONObject(prefs.getString(KEY_MAP, "{}") ?: "{}")
-    }.getOrDefault(JSONObject())
+    private fun publish(next: Map<String, CustomCover>) {
+        writeMap(next)
+        _covers.value = next
+    }
 
-    private fun writeMap(map: JSONObject) {
-        prefs.edit().putString(KEY_MAP, map.toString()).apply()
+    private fun load(): Map<String, CustomCover> {
+        val raw = runCatching { JSONObject(prefs.getString(KEY_MAP, "{}") ?: "{}") }
+            .getOrDefault(JSONObject())
+        val result = LinkedHashMap<String, CustomCover>()
+        var dirty = false
+        raw.keys().forEach { key ->
+            val o = raw.optJSONObject(key) ?: return@forEach
+            val cover = CustomCover.fromJson(key, o)
+            if (cover == null || !cover.fileExists()) {
+                // 文件被系统清理 / 旧版视频封面：静默回落到默认封面
+                dirty = true
+                o.optString("path").takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
+            } else {
+                result[key] = cover
+            }
+        }
+        if (dirty) writeMap(result)
+        return result
+    }
+
+    private fun writeMap(map: Map<String, CustomCover>) {
+        val json = JSONObject()
+        map.forEach { (key, cover) -> json.put(key, cover.toJson()) }
+        prefs.edit().putString(KEY_MAP, json.toString()).apply()
     }
 
     private fun hash(key: String): String {
