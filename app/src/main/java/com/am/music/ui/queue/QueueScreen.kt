@@ -1,7 +1,6 @@
 package com.am.music.ui.queue
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -211,8 +210,8 @@ fun QueueScreen(
                     val rowKey = row.first
                     val isCurrent = index == state.currentIndex
                     val isDragging = dragState.dragging(rowKey)
-                    // 拖动时这一格自己不再跟随列表动画，交给手指；其它行正常做位置动画
-                    val dragY = dragState.offsetFor(rowKey)
+                    // 拖动期间不做位置交换动画：被拎那行贴着手指走，其它行瞬间让位
+                    val dragY = if (isDragging) dragState.offsetFor(rowKey) else dragState.shiftFor(index)
                     QueueSongRow(
                         song = song,
                         rowKey = rowKey,
@@ -240,10 +239,7 @@ fun QueueScreen(
                         dragState = dragState,
                         modifier = Modifier
                             .animateItem(
-                                placementSpec = if (isDragging) null else spring(
-                                    dampingRatio = 0.72f,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
+                                placementSpec = null,
                                 fadeInSpec = tween(280),
                                 fadeOutSpec = tween(170),
                             )

@@ -17,10 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 /** 行高的默认值：拖动排序靠它换算「挪了几格」。 */
 val DRAG_ROW_HEIGHT = 68.dp
@@ -31,9 +33,6 @@ private val DRAG_EDGE = 96.dp
 /** 自动滚屏每帧走多远：约 4 行/秒，快但不飘。 */
 private val AUTO_SCROLL_STEP = 11.dp
 
-/** 一帧里最多补几次位，防止极端滚动下一直循环。 */
-private const val MAX_SWAPS_PER_FRAME = 6
-
 /**
  * 长按拎起一行的拖拽排序现场。
  *
@@ -42,12 +41,19 @@ private const val MAX_SWAPS_PER_FRAME = 6
  * 同一个动作两种手感，用户一眼就看出来。这里把「拎起来」的那套收成一份，
  * 两处共用：以后调手感只改这里，不会再跑偏。
  *
- * 状态只描述「谁被拎着、偏了多少」；真正的顺序变更交给 [onMove]，
- * 松手才落库交给 [onFinished]——和队列原来的做法一致。
+ * **拖动期间列表顺序一点不动**。早期做法是「越半行就真换一格」，于是那一格要跟着
+ * 列表重排走一遍动画，动画还没落位时被拎的行就已经跳到新格子，看上去就是「卡片被
+ * 交换动画拽走、不跟手」。现在的做法是：
+ *
+ * - 被拎那行原地不动，位移就是手指走的那一段（[offsetFor]），不掺任何列表动画；
+ * - 起点到落点之间的行整体让开一行（[shiftFor]），瞬间让位，不做交换动画；
+ * - 松手才把「从第几格挪到第几格」一次性交给 [onMove]，再由 [onFinished] 落库。
+ *
+ * 副作用是列表在拖动期间根本不需要重组顺序，也就不存在「一格位置追着动画跑」。
  */
 class DragReorderState internal constructor(
     private val listState: LazyListState,
-    private val rowHeightPx: Float,
+    rowHeightPx: Float,
     private val edgePx: Float,
     private val scrollStepPx: Float,
     private val haptics: HapticFeedback,
@@ -55,15 +61,28 @@ class DragReorderState internal constructor(
     private val onMove: (from: Int, to: Int) -> Unit,
     private val onFinished: () -> Unit,
 ) {
+    /**
+     * 一行的实际高度。默认值只是个起点，真值由行自己量出来
+     * （[updateRowHeight]）：差 2dp 看着无所谓，连挪十行就会让卡片和手指错开半格。
+     */
+    private var rowHeightPx by mutableFloatStateOf(rowHeightPx)
+
+    /** 行量到自己的高度后回填，让「挪一格」= 一行，不多不少。 */
+    internal fun updateRowHeight(px: Float) {
+        if (px > 0f && px != rowHeightPx) rowHeightPx = px
+    }
     /** 正在被拎着的那一行的 key（同一个列表里同曲重复时带后缀，别用 song.key）。 */
     var draggingKey by mutableStateOf<String?>(null)
         private set
 
-    /** 它此刻停在第几格——拖动期间以屏幕顺序为准。 */
-    private var dragIndex by mutableIntStateOf(-1)
+    /** 拎起来时它在第几格；拖动期间这个下标不变。 */
+    private var startIndex by mutableIntStateOf(-1)
 
-    /** 相对自己那一格偏了多少像素。 */
+    /** 手指相对按下点走过的像素，含自动滚屏补进来的那部分。 */
     private var dragOffset by mutableFloatStateOf(0f)
+
+    /** 松手会落在第几格。 */
+    private var targetIndex by mutableIntStateOf(-1)
 
     /** 拖到列表上下边缘时自动滚屏的方向：-1 往上、1 往下、0 不滚。 */
     var autoScrollDir by mutableIntStateOf(0)
@@ -73,57 +92,76 @@ class DragReorderState internal constructor(
 
     fun dragging(key: String): Boolean = draggingKey == key
 
-    /** 被拖那行要叠的位移；其它行是 0，交给列表自己做落位动画。 */
+    /** 被拎那行要叠的位移：纯手指位移，别的行是 0。 */
     fun offsetFor(key: String): Float = if (draggingKey == key) dragOffset else 0f
+
+    /**
+     * 其它行给被拎那行让出的空位：起点到落点之间的整段各让一行，
+     * 其余的 0。瞬间生效，不做插值动画。
+     */
+    fun shiftFor(index: Int): Float {
+        if (draggingKey == null || index == startIndex) return 0f
+        return when {
+            targetIndex > startIndex && index in (startIndex + 1)..targetIndex -> -rowHeightPx
+            targetIndex < startIndex && index in targetIndex until startIndex -> rowHeightPx
+            else -> 0f
+        }
+    }
 
     internal fun start(key: String, index: Int) {
         draggingKey = key
-        dragIndex = index
+        startIndex = index
+        targetIndex = index
         dragOffset = 0f
         autoScrollDir = 0
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
     internal fun drag(deltaY: Float) {
-        if (dragIndex < 0) return
+        if (startIndex < 0) return
         dragOffset += deltaY
-        settle()
+        clampOffset()
+        retarget()
         updateAutoScroll()
     }
 
     internal fun stop() {
         if (draggingKey == null) return
-        // 松手才把新顺序同步出去：一次提交，而不是每换一格一次
-        onFinished()
+        val from = startIndex
+        val to = targetIndex
+        // 先把拖动现场收掉：位移归零和顺序变更在同一次重组里生效，落位才不会闪一下
         draggingKey = null
-        dragIndex = -1
+        startIndex = -1
+        targetIndex = -1
         dragOffset = 0f
         autoScrollDir = 0
+        if (from >= 0 && to >= 0 && from != to) onMove(from, to)
+        // 松手才落库：一次提交，而不是每挪一格提交一次
+        onFinished()
     }
 
-    /** 越半行就真的换一格：换完把偏移折算回去，手感还是「拎在手里」。 */
-    private fun settle() {
-        var guard = 0
-        while (guard++ < MAX_SWAPS_PER_FRAME) {
-            val count = itemCount()
-            if (dragIndex < 0) return
-            if (dragOffset > rowHeightPx / 2f && dragIndex < count - 1) {
-                onMove(dragIndex, dragIndex + 1)
-                dragIndex++
-                dragOffset -= rowHeightPx
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            } else if (dragOffset < -rowHeightPx / 2f && dragIndex > 0) {
-                onMove(dragIndex, dragIndex - 1)
-                dragIndex--
-                dragOffset += rowHeightPx
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            } else {
-                return
-            }
+    /** 不让卡片被拎出列表首尾之外。 */
+    private fun clampOffset() {
+        val count = itemCount()
+        if (startIndex < 0 || count <= 0) return
+        val min = -startIndex.toFloat() * rowHeightPx
+        val max = (count - 1 - startIndex).toFloat() * rowHeightPx
+        dragOffset = dragOffset.coerceIn(min, max)
+    }
+
+    /** 按手指走过的距离换算落点：过一行就换一格，全程不改列表顺序。 */
+    private fun retarget() {
+        val count = itemCount()
+        if (startIndex < 0 || count <= 0) return
+        val steps = (dragOffset / rowHeightPx).roundToInt()
+        val next = (startIndex + steps).coerceIn(0, count - 1)
+        if (next != targetIndex) {
+            targetIndex = next
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
 
-    /** 按被拖那行当前在屏幕上的位置，决定要不要开始滚屏。 */
+    /** 按被拎那行此刻在屏幕上的位置，决定要不要开始滚屏。 */
     private fun updateAutoScroll() {
         val key = draggingKey
         if (key == null) {
@@ -143,18 +181,24 @@ class DragReorderState internal constructor(
         }
     }
 
-    /** 滚屏一帧：滚过的像素补给被拖那行，它才不会掉队。 */
+    /** 滚屏一帧：列表滚走的距离补进位移，卡片才钉在手指下不动。 */
     internal suspend fun scrollOneFrame() {
+        if (autoScrollDir == 0) return
         val consumed = listState.scrollBy(scrollStepPx * autoScrollDir)
-        if (consumed == 0f) return
+        if (consumed == 0f) {
+            // 已经滚到头了，别再空转
+            autoScrollDir = 0
+            return
+        }
         dragOffset += consumed
-        settle()
+        clampOffset()
+        retarget()
     }
 }
 
 /**
- * 建一份拖拽排序现场。[itemCount] 必须是「当前列表长度」的实时读取（拖动中会变），
- * [onMove] 用 from/to 两个绝对下标表达「相邻互换」。
+ * 建一份拖拽排序现场。[itemCount] 是「当前列表长度」的实时读取。
+ * [onMove] 松手时调一次，用 from/to 两个绝对下标表达「这一行挪到那一格」。
  */
 @Composable
 fun rememberDragReorderState(
@@ -211,16 +255,19 @@ fun Modifier.dragToReorder(
     return if (!enabled) {
         this
     } else {
-        pointerInput(key) {
-            detectDragGesturesAfterLongPress(
-                onDragStart = { state.start(key, indexState.value) },
-                onDrag = { change, amount ->
-                    change.consume()
-                    state.drag(amount.y)
-                },
-                onDragEnd = { state.stop() },
-                onDragCancel = { state.stop() },
-            )
-        }
+        this
+            // 行高以量出来的为准：写死的 68dp 与真实行差 2dp，连拖十来行卡片就会和手指错开
+            .onSizeChanged { state.updateRowHeight(it.height.toFloat()) }
+            .pointerInput(key) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { state.start(key, indexState.value) },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        state.drag(amount.y)
+                    },
+                    onDragEnd = { state.stop() },
+                    onDragCancel = { state.stop() },
+                )
+            }
     }
 }

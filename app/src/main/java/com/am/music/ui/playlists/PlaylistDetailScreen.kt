@@ -1,7 +1,5 @@
 package com.am.music.ui.playlists
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -315,16 +313,14 @@ fun PlaylistDetailScreen(
                         val song = row.second
                         val rowKey = row.first
                         val isDragging = dragState.dragging(rowKey)
-                        // 拖动时这一格自己不再跟随列表动画，交给手指；其它行做弹簧落位
-                        val dragY = dragState.offsetFor(rowKey)
+                        // 拖动期间整张列表不做位置交换动画：被拎那行贴着手指走，
+                        // 其它行只是瞬间让出一格的空位。顺序等松手才提交。
+                        val dragY = if (isDragging) dragState.offsetFor(rowKey) else dragState.shiftFor(index)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .animateItem(
-                                    placementSpec = if (isDragging) null else spring(
-                                        dampingRatio = 0.72f,
-                                        stiffness = Spring.StiffnessMediumLow,
-                                    ),
+                                    placementSpec = null,
                                     fadeInSpec = tween(280),
                                     fadeOutSpec = tween(170),
                                 )
