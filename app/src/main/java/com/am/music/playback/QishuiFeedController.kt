@@ -36,7 +36,9 @@ class QishuiFeedController(
     private val scope: CoroutineScope,
 ) {
     private var active = false
-    private val fed = mutableListOf<Song>()
+
+    /** 已喂进队列的推荐流歌曲。collect/tick/主线程多方读写，用 COW 列表避免并发修改。 */
+    private val fed = java.util.concurrent.CopyOnWriteArrayList<Song>()
     private var inFlight = false
 
     /** 推荐流会话轮次：每次请求都自增，不再从 fed 大小反推。 */
@@ -149,14 +151,19 @@ class QishuiFeedController(
                     return@launch
                 }
                 emptyRounds = 0
-                fed.addAll(fresh)
-                playbackManager.appendToQueue(fresh)
-                PlaybackNotice.brief("已续载 ${fresh.size} 首推荐")
-                Log.d(TAG, "appended ${fresh.size}, queue=${playbackManager.state.value.queue.size}")
-                // 队列见底已经停播的场景：把刚追加的第一首接上，避免「切完了就哑火」
-                if (atEnd && !playbackManager.state.value.isPlaying) {
-                    Log.d(TAG, "queue was dry, resume playback with appended songs")
-                    playbackManager.next()
+                // appendToQueue / next() 里有 MediaController 调用，必须回主线程
+                // （0.7.55 修复：appScope 跑在 Default 上，直接调会崩
+                //   IllegalStateException: MediaController method is called from a wrong thread）
+                withContext(Dispatchers.Main) {
+                    fed.addAll(fresh)
+                    playbackManager.appendToQueue(fresh)
+                    PlaybackNotice.brief("已续载 ${fresh.size} 首推荐")
+                    Log.d(TAG, "appended ${fresh.size}, queue=${playbackManager.state.value.queue.size}")
+                    // 队列见底已经停播的场景：把刚追加的第一首接上，避免「切完了就哑火」
+                    if (atEnd && !playbackManager.state.value.isPlaying) {
+                        Log.d(TAG, "queue was dry, resume playback with appended songs")
+                        playbackManager.next()
+                    }
                 }
             } finally {
                 inFlight = false
