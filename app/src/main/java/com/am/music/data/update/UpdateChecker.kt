@@ -12,13 +12,15 @@ import org.json.JSONObject
 /**
  * 一次远端版本检查的结果。
  *
- * 更新完全走 GitHub，两条来源字段兼容：
+ * 更新路线分三层，按顺序试：
  *
- * - **GitHub Releases（主路线）**：读 `repos/{owner}/{repo}/releases/latest`，
- *   取 `tag_name`、正文里的 `versionCode`、以及那个 `.apk` 资产。资产下载要经过
- *   API，所以带上 [assetId] 交给 [UpdateInstaller] 走鉴权下载。
- * - **仓库内 latest.json（兜底）**：`releases/latest.json` 随代码提交在仓库 main 分支，
- *   发版脚本自动同步；API 限流时走 raw 直链仍可读到清单。不再使用自家域名的 version.json。
+ * 1. **自家服务器（主路线）**：`{部署根}/update.json`，安装包也在自家服务器
+ *    （`/dl/…apk`）。国内直连、不经过 GitHub 的跳转与限流，也不会被大文件
+ *    链路掐断——「下载不完整」主要就出在那边。
+ * 2. **GitHub Releases**：读 `repos/{owner}/{repo}/releases/latest`，取 `tag_name`、
+ *    正文里的 `versionCode`、以及那个 `.apk` 资产；清单里也会带一条 GitHub 直链
+ *    （[UpdateInfo.fallbackUrl]）作为主地址失败后的备用。
+ * 3. **仓库内 latest.json**：`releases/latest.json` 随代码提交，API 都不可用时兜底。
  *
  * 判断规则不变：
  * - `currentCode < force.belowCode` → **强制更新**（弹窗不可关闭，只有「去更新」一个出口）；
@@ -40,6 +42,10 @@ data class UpdateInfo(
     val fromGitHub: Boolean = false,
     /** 清单里给的 git blob sha：有它就走 `api.github.com/.../git/blobs/{sha}` 取包。 */
     val blobSha: String = "",
+    /** 备用下载地址（GitHub Release 直链），主地址失败时再试它。 */
+    val fallbackUrl: String = "",
+    /** 官方给的整包 SHA-256；非空就按它校验，下完对不上算失败重下。 */
+    val sha256: String = "",
 )
 
 enum class UpdateVerdict { NONE, SOFT, FORCE }
@@ -58,16 +64,19 @@ class UpdateChecker(
         private set
 
     /**
-     * 拉取远端版本信息；GitHub 与兜底都失败就返回 null，绝不影响启动。
+     * 拉取远端版本信息；三条来源都失败就返回 null，绝不影响启动。
      *
-     * 缓存 30 分钟：匿名调用 GitHub API 每 IP 每小时只有 60 次，启动就查一次很容易撞上，
-     * 命中限额后连「有没有新版」都问不出来。同一版的判定结果短时间内不会变，缓存没有副作用。
+     * 顺序是「自家服务器 → GitHub Release → 仓库 latest.json」：自家服务器不吃限额、
+     * 也不经过 GitHub 的跳转，是主路线；后面两条只是它挂了的时候还能查到新版。
+     *
+     * 缓存 30 分钟只给 GitHub 那两条用：匿名调用 API 每 IP 每小时只有 60 次，
+     * 启动就查一次很容易撞上。自家清单每次都是实时拉，几 KB，没有配额问题。
      *
      * forceRefresh = true 是给「设置里手动点检查更新」用的：人已经主动问了，就不能把
      * 20 分钟前的旧答案再喂回去——否则刚发完版，用户点检查更新反而被告知「已是最新」。
      */
     suspend fun load(forceRefresh: Boolean = false): UpdateInfo? = withContext(Dispatchers.IO) {
-        github(forceRefresh) ?: repoManifest()
+        ownManifest() ?: github(forceRefresh) ?: repoManifest()
     }
 
     fun verdict(info: UpdateInfo, currentCode: Int): UpdateVerdict = when {
@@ -87,6 +96,32 @@ class UpdateChecker(
     private fun isSnoozed(code: Int): Boolean {
         if (prefs.getInt(KEY_SNOOZE_CODE, 0) != code) return false
         return System.currentTimeMillis() < prefs.getLong(KEY_SNOOZE_UNTIL, 0L)
+    }
+
+    // ------------------------------------------------------- 自家服务器（主路线）
+
+    /**
+     * 主路线：自家部署根下的 `update.json`，安装包同样放在自家服务器上。
+     *
+     * 为什么换成它：GitHub 在国内是「清单能读、包不一定下得完」——下载要经过 302
+     * 跳到对象存储，链路一断用户就看到「下载不完整」，还只能干瞪眼重试。自家这台
+     * 机器本来就在给 App 提供音源接口，多挂一个几 MB 的包是最省事、最可控的做法。
+     *
+     * 这里的 url 只接受自家域名（[parseManifest] 的 allowGithub = false），
+     * 万一清单被改，也不能把用户导去第三方；GitHub 直链单独走 `fallback` 字段，
+     * 且必须指向自家仓库。
+     */
+    private fun ownManifest(): UpdateInfo? {
+        val base = baseUrl.trimEnd('/')
+        if (base.isBlank()) return null
+        val raw = fetchJson(base + "/update.json?t=" + System.currentTimeMillis())
+            ?: return null
+        val parsed = parseManifest(raw, allowGithub = false)
+        if (parsed == null) {
+            lastFailure = "官方更新数据格式不认识"
+            return null
+        }
+        return parsed
     }
 
     // ---------------------------------------------------------------- GitHub
@@ -235,6 +270,10 @@ class UpdateChecker(
             val url = latest.optString("url").trim()
             // 只接受自家域名（或自家仓库）下的下载地址：清单万一被投毒，也不能把用户导去第三方
             if (!hostAllowed(url, allowGithub)) return@runCatching null
+            // 备用地址只认自家仓库的 GitHub 直链，别的一律忽略（不是拒整份清单）
+            val fallback = latest.optString("fallback").trim()
+                .takeIf { it.isNotBlank() && isOwnRepoUrl(it) }
+                .orEmpty()
             UpdateInfo(
                 latestCode = code,
                 latestName = latest.optString("name").trim().ifEmpty { "新版本" },
@@ -245,6 +284,8 @@ class UpdateChecker(
                 assetSize = latest.optLong("size"),
                 assetName = latest.optString("asset").trim(),
                 blobSha = latest.optString("blobSha").trim(),
+                fallbackUrl = fallback,
+                sha256 = latest.optString("sha256").trim(),
             )
         }.getOrNull()
     }
@@ -252,7 +293,13 @@ class UpdateChecker(
     private fun hostAllowed(url: String, allowGithub: Boolean): Boolean {
         if (url.startsWith(origin())) return true
         if (!allowGithub) return false
+        return isOwnRepoUrl(url)
+    }
+
+    /** 是不是自家仓库的下载地址（Release 直链或 raw 直链）。 */
+    private fun isOwnRepoUrl(url: String): Boolean {
         val repo = BuildConfig.UPDATE_REPO
+        if (repo.isBlank()) return false
         return url.startsWith("https://github.com/$repo/") ||
             url.startsWith("https://raw.githubusercontent.com/$repo/")
     }

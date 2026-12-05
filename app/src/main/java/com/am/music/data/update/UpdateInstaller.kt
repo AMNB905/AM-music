@@ -12,8 +12,8 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
-import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
@@ -40,7 +40,12 @@ object UpdateInstaller {
 
     sealed interface Download {
         data class Done(val file: File) : Download
-        data class Failed(val message: String) : Download
+
+        /**
+         * [retryable] = true 表示换个地址或再试一次有可能成功（断流、字节数不对、校验不过）；
+         * 签名不对、包名不对这种就没必要重试了。
+         */
+        data class Failed(val message: String, val retryable: Boolean = false) : Download
     }
 
     sealed interface Install {
@@ -53,7 +58,22 @@ object UpdateInstaller {
         data class Failed(val message: String) : Install
     }
 
-    /** 下载并写出进度；[onProgress] 的 percent 在长度未知时为 -1。 */
+    /** 一次下载要试的地址：自家服务器优先，GitHub 排后面当兜底。 */
+    private sealed interface Source {
+        data class Direct(val url: String) : Source
+        data class AssetApi(val id: Long, val directUrl: String) : Source
+        data class Blob(val sha: String) : Source
+    }
+
+    /** 每个地址最多试这么多次；断流是最常见的失败，重来一遍往往就过了。 */
+    private const val ATTEMPTS_PER_SOURCE = 2
+
+    /**
+     * 下载并写出进度；[onProgress] 的 percent 在长度未知时为 -1。
+     *
+     * 多地址 + 重试：主地址（自家服务器）失败就再试一次，还不行换备用地址（GitHub 直链），
+     * 最后才轮到 GitHub API 那几条。以前只有一条路，断一次就直接把「下载不完整」甩给用户。
+     */
     suspend fun download(
         context: Context,
         info: UpdateInfo,
@@ -61,13 +81,58 @@ object UpdateInstaller {
     ): Download = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, DIR).apply { if (!exists()) mkdirs() }
         val target = File(dir, FILE)
-        runCatching { if (target.exists()) target.delete() }
 
+        val sources = buildList {
+            if (info.blobSha.isNotBlank()) add(Source.Blob(info.blobSha))
+            if (info.url.isNotBlank()) add(Source.Direct(info.url))
+            if (info.fallbackUrl.isNotBlank() && info.fallbackUrl != info.url) {
+                add(Source.Direct(info.fallbackUrl))
+            }
+            if (info.fromGitHub && info.assetId > 0) {
+                add(Source.AssetApi(info.assetId, info.url))
+            }
+        }
+        if (sources.isEmpty()) return@withContext Download.Failed("更新地址是空的，稍后再试")
+
+        var lastMessage = ""
+        var lastRetryable = false
+        for (source in sources) {
+            var attempt = 0
+            while (attempt < ATTEMPTS_PER_SOURCE) {
+                attempt++
+                runCatching { if (target.exists()) target.delete() }
+                when (val result = downloadOnce(context, info, source, target, onProgress)) {
+                    is Download.Done -> return@withContext result
+                    is Download.Failed -> {
+                        lastMessage = result.message
+                        lastRetryable = result.retryable
+                        // 用户关掉弹窗：协程已经取消，别再往下一个地址走
+                        if (result.message == "已取消下载") return@withContext result
+                        // 签名 / 包名 / 版本不对：换地址也没意义
+                        if (!result.retryable) return@withContext result
+                    }
+                }
+            }
+        }
+        runCatching { if (target.exists()) target.delete() }
+        Download.Failed(
+            lastMessage.ifBlank { "下载失败，检查网络后再试" },
+            retryable = lastRetryable,
+        )
+    }
+
+    private suspend fun downloadOnce(
+        context: Context,
+        info: UpdateInfo,
+        source: Source,
+        target: File,
+        onProgress: (percent: Int, downloaded: Long, total: Long) -> Unit,
+    ): Download {
         var connection: HttpURLConnection? = null
-        try {
-            connection = open(info)
+        return try {
+            connection = open(source)
             if (connection.responseCode !in 200..299) {
-                return@withContext Download.Failed("更新源返回 ${connection.responseCode}，稍后再试")
+                return Download.Failed("更新源返回 ${connection.responseCode}，稍后再试", retryable = true)
             }
             var total = connection.contentLengthLong
             if (total <= 0) total = info.assetSize
@@ -77,11 +142,6 @@ object UpdateInstaller {
                 target.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
-                        // 用户取消（关掉弹窗）时协程会被 cancel，这里主动收尾，别留半截文件
-                        if (!coroutineContext.isActive) {
-                            runCatching { target.delete() }
-                            return@withContext Download.Failed("已取消下载")
-                        }
                         val read = input.read(buffer)
                         if (read <= 0) break
                         output.write(buffer, 0, read)
@@ -96,85 +156,114 @@ object UpdateInstaller {
             }
             if (total > 0 && received != total) {
                 runCatching { target.delete() }
-                return@withContext Download.Failed("下载不完整（${received}/${total} 字节）")
+                return Download.Failed("下载不完整（${received}/${total} 字节）", retryable = true)
+            }
+            if (info.assetSize > 0 && target.length() != info.assetSize) {
+                runCatching { target.delete() }
+                return Download.Failed(
+                    "安装包大小不对（${target.length()}/${info.assetSize} 字节）",
+                    retryable = true,
+                )
             }
             if (target.length() < MIN_APK_BYTES) {
                 runCatching { target.delete() }
-                return@withContext Download.Failed("下载到的不是完整安装包")
+                return Download.Failed("下载到的不是完整安装包", retryable = true)
+            }
+            // 官方给了整包校验值就按它比一遍：这一步能兜住「长度对、内容坏」的破包
+            if (info.sha256.isNotBlank() && !sha256Of(target).equals(info.sha256, ignoreCase = true)) {
+                runCatching { target.delete() }
+                return Download.Failed("安装包校验没通过，正在重试", retryable = true)
             }
             val problem = verify(context, target, info)
             if (problem != null) {
                 runCatching { target.delete() }
-                return@withContext Download.Failed(problem)
+                return Download.Failed(problem)
             }
             Download.Done(target)
         } catch (e: Exception) {
             runCatching { target.delete() }
-            Download.Failed(e.message?.takeIf { it.isNotBlank() } ?: "下载失败，检查网络后再试")
+            // 协程被取消时异常就是 CancellationException，这里统一给一句人话
+            val alive = currentCoroutineContext().isActive
+            val message = if (!alive) {
+                "已取消下载"
+            } else {
+                e.message?.takeIf { it.isNotBlank() } ?: "下载失败，检查网络后再试"
+            }
+            Download.Failed(message, retryable = alive)
         } finally {
             runCatching { connection?.disconnect() }
         }
     }
 
-    /** 按来源打开一条「已经走到 200 响应体入口」的连接。 */
-    private fun open(info: UpdateInfo): HttpURLConnection {
-        // 清单里带 blob sha：走 api.github.com 的 git blob 直读。
-        // 这条是主力——国内网络里 github.com / raw.githubusercontent.com 常常连不上，
-        // 而 api.github.com 一直通，且这个接口直接吐字节、不跳转到别的域名。
-        if (info.blobSha.isNotBlank()) {
-            val api = "https://api.github.com/repos/" + BuildConfig.UPDATE_REPO +
-                "/git/blobs/" + info.blobSha
-            return (URL(api).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                setRequestProperty("Accept", "application/vnd.github.raw")
-                setRequestProperty("User-Agent", UA)
+    private fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                digest.update(buffer, 0, read)
             }
         }
-        if (info.fromGitHub && info.assetId > 0) {
-            val api = "https://api.github.com/repos/" + BuildConfig.UPDATE_REPO +
-                "/releases/assets/" + info.assetId
-            val first = (URL(api).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 15_000
-                readTimeout = 30_000
-                setRequestProperty("Accept", "application/octet-stream")
-                setRequestProperty("User-Agent", UA)
-                if (BuildConfig.UPDATE_TOKEN.isNotBlank()) {
-                    setRequestProperty("Authorization", "Bearer " + BuildConfig.UPDATE_TOKEN)
-                }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** 按来源打开一条「已经走到 200 响应体入口」的连接。 */
+    private fun open(source: Source): HttpURLConnection = when (source) {
+        is Source.Blob -> (URL(
+            "https://api.github.com/repos/" + BuildConfig.UPDATE_REPO + "/git/blobs/" + source.sha
+        ).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            setRequestProperty("Accept", "application/vnd.github.raw")
+            setRequestProperty("User-Agent", UA)
+        }
+
+        is Source.AssetApi -> openAsset(source)
+
+        is Source.Direct -> direct(source.url)
+    }
+
+    private fun openAsset(source: Source.AssetApi): HttpURLConnection {
+        val api = "https://api.github.com/repos/" + BuildConfig.UPDATE_REPO +
+            "/releases/assets/" + source.id
+        val first = (URL(api).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
+            connectTimeout = 15_000
+            readTimeout = 30_000
+            setRequestProperty("Accept", "application/octet-stream")
+            setRequestProperty("User-Agent", UA)
+            if (BuildConfig.UPDATE_TOKEN.isNotBlank()) {
+                setRequestProperty("Authorization", "Bearer " + BuildConfig.UPDATE_TOKEN)
             }
-            val code = first.responseCode
-            // 匿名调 API 每小时只有 60 次，撞上限额这里会拿到 403：
-            // 这时候不能把错误响应当成包体读，直接退回公开的 releases/download 直链
-            if (code !in 200..399 && info.url.isNotBlank()) {
-                first.disconnect()
-                return (URL(info.url).openConnection() as HttpURLConnection).apply {
+        }
+        val code = first.responseCode
+        // 匿名调 API 每小时只有 60 次，撞上限额这里会拿到 403：
+        // 这时候不能把错误响应当成包体读，直接退回公开的 releases/download 直链
+        if (code !in 200..399 && source.directUrl.isNotBlank()) {
+            first.disconnect()
+            return direct(source.directUrl)
+        }
+        if (code in 300..399) {
+            val location = first.getHeaderField("Location")
+            first.disconnect()
+            if (!location.isNullOrBlank()) {
+                // 预签名地址只认 query 里的签名，再带 Authorization 会被判冲突直接 400
+                return (URL(location).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = true
                     connectTimeout = 15_000
                     readTimeout = 30_000
                     setRequestProperty("User-Agent", UA)
                     setRequestProperty("Accept", "application/vnd.android.package-archive,*/*")
-                    setRequestProperty("Cache-Control", "no-store")
                 }
             }
-            if (code in 300..399) {
-                val location = first.getHeaderField("Location")
-                first.disconnect()
-                if (!location.isNullOrBlank()) {
-                    return (URL(location).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = true
-                        connectTimeout = 15_000
-                        readTimeout = 30_000
-                        setRequestProperty("User-Agent", UA)
-                        setRequestProperty("Accept", "application/vnd.android.package-archive,*/*")
-                    }
-                }
-            }
-            return first
         }
-        return (URL(info.url).openConnection() as HttpURLConnection).apply {
+        return first
+    }
+
+    private fun direct(url: String): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
             instanceFollowRedirects = true
             connectTimeout = 15_000
             readTimeout = 30_000
@@ -182,7 +271,6 @@ object UpdateInstaller {
             setRequestProperty("Accept", "application/vnd.android.package-archive,*/*")
             setRequestProperty("Cache-Control", "no-store")
         }
-    }
 
     /**
      * 落装前的最后一道闸：包名、版本、签名指纹三项全对才返回 null。
