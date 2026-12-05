@@ -130,18 +130,6 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     var queueResolver: (suspend (Song) -> Song?)? = null
 
     /**
-     * 同款兜底探测（0.7.45）：当前音源放不出来时，去别的音源找同一首歌。
-     * 找到的是**已解析好直链**的 Song；找不到返回 null。
-     */
-    var fallbackFinder: (suspend (Song) -> Song?)? = null
-
-    /** 找到可切的同款时挂在这里，由 UI 弹窗问用户（不自动切）。 */
-    data class SourceSwitch(val current: Song, val candidate: Song)
-
-    private val _sourceSwitch = MutableStateFlow<SourceSwitch?>(null)
-    val sourceSwitch: StateFlow<SourceSwitch?> = _sourceSwitch.asStateFlow()
-
-    /**
      * 自定义封面改了（或恢复默认）：把**正在播**的那首重建一次 MediaItem。
      *
      * 通知栏 / 锁屏 / 车机读的是 MediaMetadata 里的 artworkUri，只改 UI 不会跟着变。
@@ -158,43 +146,6 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         runCatching { connected.replaceMediaItem(cIndex, song.toMediaItem(settings.qualityValue)) }
         runCatching { connected.seekTo(cIndex, position) }
         if (wasPlaying) runCatching { connected.play() }
-    }
-
-    /** 用户不想切：关掉提示，**这首就此收手**，不再自动重试、不再反复弹。 */
-    fun dismissSourceSwitch() {
-        _sourceSwitch.value = null
-        repairStage = STAGE_GIVE_UP
-        PlaybackNotice.brief("已停止自动重试，稍后可再点这首重试")
-    }
-
-    /** 用户确认切换：就地把当前曲目换成另一个音源的同款，从原位置续播。 */
-    fun acceptSourceSwitch() {
-        val suggestion = _sourceSwitch.value ?: return
-        _sourceSwitch.value = null
-        val connected = controller ?: return
-        val onStage = _state.value.currentSong ?: return
-        // 等待确认期间用户可能已经切歌，那就只丢掉这条提示
-        if (onStage.key != suggestion.current.key) return
-
-        val candidate = suggestion.candidate
-        val position = connected.currentPosition.coerceAtLeast(0L)
-        val cIndex = controllerIndexOf(vIndex)
-        if (cIndex >= 0) {
-            win[cIndex] = WinItem(vIndex, candidate)
-            runCatching { connected.replaceMediaItem(cIndex, candidate.toMediaItem(settings.qualityValue)) }
-            runCatching { connected.seekTo(cIndex, position) }
-        }
-        if (vIndex in virtual.indices) {
-            virtual = virtual.toMutableList().apply { set(vIndex, candidate) }
-        }
-        runCatching { connected.prepare() }
-        runCatching { connected.play() }
-        cancelAutoRetry()
-        // 换了音源重新起算：新音源要自己证明它能出声，先给它一个观察期
-        resetRepair(songKey = candidate.key)
-        healthMuteUntil = SystemClock.elapsedRealtime() + HEALTH_MUTE_AFTER_REPAIR_MS
-        syncState()
-        toast("已切到${candidate.platform?.label ?: "其他音源"}")
     }
 
     /** 缓冲看门狗：卡住不动也要说话，别等 Media3 自己超时。 */
@@ -257,8 +208,6 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
                 // 换歌了：上一首的修复预算、「没声音」判定都不带到这一首
                 resetRepair(item.song.key)
                 resetHealthTracking()
-                // 已经换歌了，上一条「要不要切音源」的提问就不再成立
-                _sourceSwitch.value = null
             }
             syncState()
             kickFill()
@@ -1166,9 +1115,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             return
         }
 
-        // 已经提示换源或已放弃：停止一切自动判定，等用户操作
+        // 已经放弃（本次会话不再自动动这首）：停止一切自动判定，等用户操作
         if (repairStage >= STAGE_GIVE_UP) return
-        if (_sourceSwitch.value != null) return
 
         // 1) 播放器停在 IDLE：prepare 没走完或者索引坏了
         if (connected.playbackState == Player.STATE_IDLE) {
@@ -1242,21 +1190,18 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     }
 
     /**
-     * 修复预算的唯一入口（0.7.49）。
+     * 修复预算的唯一入口（0.7.49，0.7.50 去掉自动换源）。
      *
-     * 三件事保证「不反复折腾」：
+     * 两条规则保证「不反复折腾」：
      * 1. 同一时刻只跑一个修复任务；正在修就直接忽略后续触发（看门狗每秒都会来）；
-     * 2. 每首歌最多两级：重取一次 → 提示换源一次，之后进入 GIVE_UP，本次会话不再自动动它；
-     * 3. 用户关掉换源提示 = 明确不要换，同样记 GIVE_UP。
+     * 2. 每首歌最多同源重取一次；再不行就 GIVE_UP，本次会话再也不自动动它，只提示一句。
      *
-     * 换句话说：一首放不出来的歌，最多被"抢救"一次，然后一定会停下来等用户决定，
-     * 绝不会出现「重取 → 失败 → 再重取」把整条队列反复打断的情况。
+     * 一首放不出来的歌，最多被抢救一次，然后一定停下来。
+     * 不再去别的音源找同款、不再弹窗问要不要换——用户明确要求移除自动换源。
      */
     private fun requestRepair(song: Song, reason: String) {
         if (repairKey != song.key) resetRepair(song.key)
         if (repairStage >= STAGE_GIVE_UP) return
-        // 已经有待确认的换源提示，或正在修：不重复触发
-        if (_sourceSwitch.value != null) return
         if (repairJob?.isActive == true) return
 
         when (repairStage) {
@@ -1264,12 +1209,9 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
                 repairStage = STAGE_RERESOLVED
                 repairJob = scope.launch { repairOnce(song, reason) }
             }
-            STAGE_RERESOLVED -> {
+            else -> {
                 repairStage = STAGE_GIVE_UP
-                repairJob = scope.launch {
-                    val offered = offerFallback(song, reason)
-                    if (!offered) toast("$reason，这首暂时放不出来")
-                }
+                toast("$reason，这首暂时放不出来，可以先听别的")
             }
         }
     }
@@ -1311,10 +1253,9 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         val resolver = networkResolver
 
         if (resolver == null) {
-            // 没有网络层可用（比如纯本地场景）：直接给换源提示，没有就收手
+            // 没有网络层可用（比如纯本地场景）：没得修，直接收手
             repairStage = STAGE_GIVE_UP
-            val offered = offerFallback(song, "$reason：这首放不了")
-            if (!offered) toast("$reason，这首暂时放不出来")
+            toast("$reason，这首暂时放不出来")
             return
         }
 
@@ -1330,10 +1271,9 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
         val url = runCatching { resolver(song) }.getOrNull()
         if (url.isNullOrBlank()) {
-            // 原音源签不出地址：换源提示一次；没有同款就到此为止，不再无限退避重试
+            // 原音源签不出地址：到此为止，不再重试、不再找别的音源
             repairStage = STAGE_GIVE_UP
-            val offered = offerFallback(song, "$reason，连不上服务器")
-            if (!offered) toast("$reason，这首暂时放不出来")
+            toast("$reason，这首暂时放不出来，可以先听别的")
             return
         }
 
@@ -1363,25 +1303,6 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             toast(if (song.cachedQuality != null) "已改联网播" else "已重连，继续播")
         }
         syncState()
-    }
-
-    /**
-     * 探测并提示切换音源。
-     *
-     * 返回 true = 找到了同款并且已经弹窗（调用方不要再排重试，等用户决定）；
-     * 返回 false = 别的音源也没有，调用方按原计划退避重试。
-     * [prefix] 是给用户看的一句原因，null 表示不用解释（已经提示过）。
-     */
-    private suspend fun offerFallback(song: Song, prefix: String?): Boolean {
-        val finder = fallbackFinder ?: return false
-        if (song.platform == null) {
-            prefix?.let { toast("$it：本地文件读不出来") }
-            return false
-        }
-        prefix?.let { toast("$it，正在找其他音源…") }
-        val candidate = runCatching { finder(song) }.getOrNull() ?: return false
-        _sourceSwitch.value = SourceSwitch(song, candidate)
-        return true
     }
 
     private fun cancelAutoRetry() {
