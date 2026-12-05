@@ -1,13 +1,13 @@
 {
   "latest": {
-    "code": 154,
-    "name": "0.7.41",
-    "url": "https://music.xiaorou.top/dl/Nova-0.7.41.apk",
-    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.41/Nova-0.7.41.apk",
-    "notes": "1.解决歌单拖动排序时卡片被交换动画带偏、不跟手的问题\n2.修复拖动过程中歌曲位置反复跳动的问题\n3.优化拖动体验，卡片紧贴手指，其他歌曲即时让位\n4.新增按实际行高判断落点，长歌单拖到后面也能放准",
-    "asset": "Nova-0.7.41.apk",
+    "code": 155,
+    "name": "0.7.42",
+    "url": "https://music.xiaorou.top/dl/Nova-0.7.42.apk",
+    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.42/Nova-0.7.42.apk",
+    "notes": "1.解决歌单拖动排序时卡片上下跳动的问题，拖动时卡片紧贴手指、其余歌曲自动让位\n2.修复歌单详情页仍显示底部标签栏和小播放器的问题，进入歌单后底部区域完全隐藏\n3.优化好友列表，实时显示对方是否在线以及正在听的歌曲\n4.新增好友列表每 20 秒自动刷新在线状态",
+    "asset": "Nova-0.7.42.apk",
     "size": 3157997,
-    "sha256": "03cce3516f1349543427db4420ede8e9e53f0017c84f2dedfa730fb67c5af721"
+    "sha256": "04dfdce0750e65b6ba3b649ace906591779f9ed3b3bcb531247be189130ec2bd"
   },
   "force": {
     "belowCode": 29,
