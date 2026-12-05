@@ -2,6 +2,7 @@ package com.am.music.playback
 
 import com.am.music.data.model.Song
 import com.am.music.data.online.OnlineMusicRepository
+import com.am.music.data.online.QishuiFeedPage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -72,7 +73,10 @@ class QishuiFeedController(
                 session = 1
                 emptyRounds = 0
                 cooldownUntil = 0L
-                val songs = fetch(emptyList(), session)
+                val page = fetch(emptyList(), session)
+                val songs = page?.songs
+                // 服务端一次拼一页（默认 30 首）：session 用它给的下一轮值
+                page?.let { session = it.nextSession }
                 if (songs.isNullOrEmpty()) {
                     withContext(Dispatchers.Main) { onError("推荐流暂时取不到，检查网络") }
                     return@launch
@@ -108,13 +112,14 @@ class QishuiFeedController(
                 val known = fed.mapTo(HashSet()) { it.key }
                 var fresh = emptyList<Song>()
                 var round = 0
-                // 同一 session 返回的永远同一批：只要全是重复就换下一轮再要，最多 [MAX_ROUNDS] 轮
+                // 一页就是 30 首；万一这一页全是听过的，就顺着 nextSession 再要一页，
+                // 最多 [MAX_ROUNDS] 轮，别无限打接口
                 while (round < MAX_ROUNDS) {
-                    session += 1
                     round += 1
-                    val added = fetch(fed.map { it.id }, session)
-                    if (added.isNullOrEmpty()) break
-                    fresh = added.filter { it.key !in known }
+                    val page = fetch(fed.map { it.id }, session) ?: break
+                    session = page.nextSession
+                    if (page.songs.isEmpty()) break
+                    fresh = page.songs.filter { it.key !in known }
                     if (fresh.isNotEmpty()) break
                 }
                 if (fresh.isEmpty()) {
@@ -141,8 +146,8 @@ class QishuiFeedController(
         fed.clear()
     }
 
-    private suspend fun fetch(played: List<String>, session: Int): List<Song>? {
-        var result: List<Song>? = null
+    private suspend fun fetch(played: List<String>, session: Int): QishuiFeedPage? {
+        var result: QishuiFeedPage? = null
         // 注意必须用 for+break：repeat 里的 return@repeat 是「继续下一轮」，
         // 之前写法在成功后还会再打两次同参请求，被限流返回 null 时会把好结果覆盖掉
         for (attempt in 0 until INITIAL_ATTEMPTS) {
@@ -168,3 +173,4 @@ class QishuiFeedController(
         const val TICK_MS = 8_000L
     }
 }
+

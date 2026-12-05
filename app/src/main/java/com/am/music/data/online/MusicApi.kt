@@ -346,30 +346,39 @@ class MusicApi(
     }.getOrDefault(emptyList()).distinctBy { it.key }
 
     /**
-     * 汽水推荐流：`qs/api/feed?played=id1,id2&session=N`，服务端签名直调
-     * 汽水 `luna/pc/feed/song-tab`，每轮 6 首；无 cursor 翻页——把已拿到的 track id
-     * 作为 played 传回，服务端按此去重换新。
+     * 汽水推荐流：`qs/api/feed?played=id1,id2&session=N&n=30`，服务端签名直调
+     * 汽水 `luna/pc/feed/song-tab`。
      *
-     * 推荐流是**连续换新**的数据（每次都不一样），不能走 feedCache 快照口径，
-     * 返回的 tracks 保持服务端顺序、不去重（服务端已按 played 去重）。
+     * 上游一次只给 6 首，服务端会拿 session、session+1… 并行取几批拼成一页（默认 30 首），
+     * 并在 `data.next_session` 告诉我们下一轮从哪开始——所以这里**必须**用返回的
+     * nextSession，不能自己 +1，否则下一次请求会和这一页大面积重叠。
+     *
+     * 推荐流是**连续换新**的数据（每次都不一样），不能走 feedCache 快照口径。
      *
      * 返回 null = 请求失败（断网/接口异常），调用方据此自动重试；
-     * 返回空列表 = 请求成功但服务端确认没有更多，调用方据此停止续载。
-     * 这两种必须区分：以前一律折算成空列表，失败一次就永远不再续载。
+     * 返回空 songs = 请求成功但服务端确认没有更多，调用方据此停止续载。
      */
-    suspend fun feedSongs(playedIds: List<String>, session: Int): List<Song>? =
+    suspend fun feedSongs(playedIds: List<String>, session: Int): QishuiFeedPage? =
         withContext(Dispatchers.IO) {
             val params = buildMap {
                 if (playedIds.isNotEmpty()) put("played", playedIds.joinToString(","))
                 put("session", session.toString())
+                put("n", FEED_PAGE_SIZE.toString())
             }
             val body = request(p("p31"), params) ?: return@withContext null
             runCatching {
-                val data = JSONObject(body).optJSONObject("data") ?: return@runCatching null
+                val root = JSONObject(body)
+                val data = root.optJSONObject("data")
+                if (data == null) {
+                    // 服务端明确说「没有更多」时 data 可能是空的，这时算成功但空页
+                    return@runCatching QishuiFeedPage(emptyList(), session + 1)
+                }
                 val array = data.optJSONArray("tracks") ?: JSONArray()
-                (0 until array.length()).mapNotNull { index ->
+                val songs = (0 until array.length()).mapNotNull { index ->
                     parseSong(array.optJSONObject(index), OnlinePlatform.QISHUI)
                 }
+                val next = data.optInt("next_session", session + 1)
+                QishuiFeedPage(songs, if (next > session) next else session + 1)
             }.getOrNull()
         }
 
@@ -859,6 +868,9 @@ class MusicApi(
 
         /** 歌单全量取回（几百首要服务端逐首拉）单独给的长超时。 */
         private const val PLAYLIST_TIMEOUT_MS = 90_000
+
+        /** 汽水推荐流一页要多少首：上游一次只给 6，服务端并行拼到这么多。 */
+        private const val FEED_PAGE_SIZE = 30
         private const val USER_AGENT = "AMMusic/0.6.41 (Android)"
 
         // 正则已随解析函数迁到 MusicParsing.kt
