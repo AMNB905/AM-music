@@ -1,10 +1,10 @@
 {
   "latest": {
-    "code": 150,
-    "name": "0.7.37",
-    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.37/Nova-0.7.37.apk",
-    "notes": "小播放器与底部导航只在内容列表页出现：账户、好友、一起听、消息、私聊、他人主页、歌词缓存这些二级页不再被浮岛遮挡；新增「正在听」状态上报（他人主页可见）、60 秒在线心跳（最近上线）、听歌时长与播放次数记录。",
-    "asset": "Nova-0.7.37.apk",
+    "code": 151,
+    "name": "0.7.38",
+    "url": "https://github.com/AMNB905/AM-music/releases/download/v0.7.38/Nova-0.7.38.apk",
+    "notes": "修复定时关闭在后台不生效：截止时刻改为落到本地并交给播放服务每秒看守，App 被切后台、息屏、协程被冻结也能到点渐隐暂停；精确闹钟改用 USE_EXACT_ALARM 免手动授权，闹钟唤醒后等播放控制器连上再暂停。",
+    "asset": "Nova-0.7.38.apk",
     "size": 3157997
   },
   "force": {
