@@ -49,6 +49,8 @@ internal fun Song.toMediaItem(quality: String?): MediaItem {
         .setCustomCacheKey(
             if (effectiveQuality.isNullOrEmpty()) key else MediaCache.cacheKey(key, effectiveQuality)
         )
+        // 直链自己声明容器：别信 CDN 的 Content-Type（见 [mimeForStream]）
+        .apply { if (cachedQuality == null) mimeForStream(uri)?.let { setMimeType(it) } }
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(title)
@@ -58,4 +60,27 @@ internal fun Song.toMediaItem(quality: String?): MediaItem {
                 .build()
         )
         .build()
+}
+
+/**
+ * 直链的 MIME 由**扩展名**决定，不看响应头。
+ *
+ * 0.7.51 实测：QQ 的 FLAC 直链 `ws.stream.qqmusic.qq.com/F000....flac` 返回
+ * `Content-Type: audio/x-ogg`（文件头其实是 fLaC）。ExoPlayer 拿这个类型去选解封装器，
+ * OggExtractor 在 FLAC 上必然 SniffFailure —— 整首播不出来、时长也拿不到，
+ * 界面上就是「0:00 / 0:00」一直不动。这正是《Take Me Hand》放不出来的原因，
+ * 而同一首的 320K mp3 直链（audio/mpeg）是正常的。
+ *
+ * 所以这里按扩展名显式给类型；认不出来的返回 null，交回播放器自己嗅探。
+ */
+private fun mimeForStream(uri: Uri): String? {
+    val last = uri.lastPathSegment?.lowercase()?.substringAfterLast('/') ?: return null
+    return when {
+        last.endsWith(".flac") -> "audio/flac"
+        last.endsWith(".mp3") -> "audio/mpeg"
+        last.endsWith(".m4a") || last.endsWith(".mp4") || last.endsWith(".aac") -> "audio/mp4"
+        last.endsWith(".ogg") || last.endsWith(".oga") -> "audio/ogg"
+        last.endsWith(".wav") -> "audio/wav"
+        else -> null
+    }
 }

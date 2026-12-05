@@ -126,6 +126,15 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
      */
     var networkResolver: (suspend (Song) -> String?)? = null
 
+    /**
+     * 「保底一档」的解析出口（0.7.51）：同一个音源、只降码率（QQ 要 320K mp3）。
+     *
+     * 只在「当前是 FLAC 直链、又放不出来」时用。QQ 的 FLAC 地址体积大（一首 30MB 起）、
+     * 个别机器的解码/解封装对它不友好，这时候换成同源的 mp3 比继续在坏容器上重试有用得多。
+     * 不是换音源（用户明确拒绝自动换源），所以不给用户任何选择弹窗，静默降档。
+     */
+    var fallbackResolver: (suspend (Song) -> String?)? = null
+
     /** 队列补料的解析出口：把一首「还没有地址」的候选曲解析成可入队的曲目。 */
     var queueResolver: (suspend (Song) -> Song?)? = null
 
@@ -166,6 +175,9 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     private var repairJob: Job? = null
     private var repairKey: String? = null
     private var repairStage = 0
+
+    /** 最近一次播放器报错的简短原因（给用户看的一行，不给开发者术语）。 */
+    private var lastErrorDetail: String? = null
 
     /** 常驻的健康看门狗协程。 */
     private var silentJob: Job? = null
@@ -227,16 +239,12 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
          */
         override fun onPlayerError(error: PlaybackException) {
             val song = _state.value.currentSong ?: return
-            // 4xx = 服务器明确拒绝（地址失效 / 无权限 / 文件没了）。
-            // 这种再签一次大概率还是同一个答案，直接把预算推到「该换源」那一级，
-            // 省掉一轮「重取 → 再失败」的折腾。
-            val http = generateSequence(error as Throwable?) { it.cause }
-                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-                .firstOrNull()
-            if (http != null && http.responseCode in 400..499) {
-                if (repairKey != song.key) resetRepair(song.key)
-                if (repairStage < STAGE_RERESOLVED) repairStage = STAGE_RERESOLVED
-            }
+            // 把真实错误码/原因记下来：
+            // 1) logcat 里能查（NovaPlay）；
+            // 2) 放弃时那句话带上它，用户报问题时能直接看出是网络、还是解码、还是解封装。
+            val detail = errorDetail(error)
+            android.util.Log.w("NovaPlay", "player error song=${song.title} code=${error.errorCodeName} detail=$detail")
+            lastErrorDetail = detail
             requestRepair(song, "播放中断")
         }
 
@@ -1145,14 +1153,16 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         }
 
         // 3) 有缓冲、有位置，但 PCM 不出来：解不出帧
-        if (stuckMs >= STALL_TRIGGER_MS && aheadMs >= SILENT_MIN_AHEAD_MS &&
-            !AudioOutputMonitor.isProducing()
+        //    探针没挂上时这条不成立（isProducing 恒 false），否则会把能放的全判死
+        if (AudioOutputMonitor.attached && stuckMs >= STALL_TRIGGER_MS &&
+            aheadMs >= SILENT_MIN_AHEAD_MS && !AudioOutputMonitor.isProducing()
         ) {
             onUnplayable(song, "进度卡住", now)
             return
         }
 
         // 4) 位置在走、PCM 也在流，但一直是静音
+        if (!AudioOutputMonitor.attached) return
         if (pos < SILENT_MIN_POSITION_MS) return
         if (!AudioOutputMonitor.isProducing()) return
         if (aheadMs < SILENT_MIN_AHEAD_MS) return
@@ -1211,7 +1221,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             }
             else -> {
                 repairStage = STAGE_GIVE_UP
-                toast("$reason，这首暂时放不出来，可以先听别的")
+                toast(giveUpText(reason))
             }
         }
     }
@@ -1235,6 +1245,41 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         repairKey = songKey
         repairStage = STAGE_NONE
         healthMuteUntil = 0L
+        lastErrorDetail = null
+    }
+
+    /**
+     * 放弃时给用户的一句话。
+     *
+     * 带上**真实原因**：用户报「放不出来」时，只有「网络不稳」这种笼统说法是查不下去的；
+     * 写明「服务器返回 403 / 音频格式读不出来 / 解码器启动失败」，一眼就知道下一步查哪儿。
+     */
+    private fun giveUpText(reason: String): String {
+        val detail = lastErrorDetail
+        return if (detail.isNullOrBlank()) {
+            "$reason，这首暂时放不出来，可以先听别的"
+        } else {
+            "$reason（$detail），这首暂时放不出来，可以先听别的"
+        }
+    }
+
+    /** 把 [PlaybackException] 翻译成一句人能看懂的短句。 */
+    private fun errorDetail(error: PlaybackException): String {
+        val chain = generateSequence(error as Throwable?) { it.cause }.toList()
+        chain.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()?.let { return "服务器返回 ${it.responseCode}" }
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> "解码器启动失败"
+            PlaybackException.ERROR_CODE_DECODING_FAILED -> "解码失败"
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED -> "音频文件损坏"
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "音频格式读不出来"
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "连不上音频服务器"
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "音频服务器超时"
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "音频地址无效"
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED -> "音频输出打不开"
+            else -> chain.lastOrNull { !it.message.isNullOrBlank() }?.message?.take(40)
+                ?: error.errorCodeName
+        }
     }
 
     /**
@@ -1250,18 +1295,29 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
         val position = connected.currentPosition.coerceAtLeast(0L)
         val wasPlaying = connected.playWhenReady
-        val resolver = networkResolver
+        // FLAC 直链换一档保底（同源、只降码率）：QQ 的 FLAC 体积大、个别机型解不出来，
+        // 与其在同一个坏容器上再撞一次，不如直接要 320K mp3。没有保底出口时退回原来的解析器。
+        val flacStream = song.streamUrl?.contains(".flac", ignoreCase = true) == true ||
+            song.uri.toString().contains(".flac", ignoreCase = true)
+        val resolver = if (flacStream) {
+            fallbackResolver ?: networkResolver
+        } else {
+            networkResolver
+        }
 
         if (resolver == null) {
             // 没有网络层可用（比如纯本地场景）：没得修，直接收手
             repairStage = STAGE_GIVE_UP
-            toast("$reason，这首暂时放不出来")
+            toast(giveUpText(reason))
             return
         }
 
         if (wasPlaying) {
+            val detail = lastErrorDetail
             toast(
                 when {
+                    // 有真实原因就说真实原因：别把「解封装失败」也说成「网络不稳」
+                    detail != null -> "播放出错（$detail），重连一次…"
                     reason in HEALTH_REASONS -> "$reason，重新取一次音频…"
                     song.cachedQuality != null -> "缓存不全，改联网播…"
                     else -> "网络不稳，重连中…"
@@ -1273,7 +1329,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         if (url.isNullOrBlank()) {
             // 原音源签不出地址：到此为止，不再重试、不再找别的音源
             repairStage = STAGE_GIVE_UP
-            toast("$reason，这首暂时放不出来，可以先听别的")
+            toast(giveUpText(reason))
             return
         }
 

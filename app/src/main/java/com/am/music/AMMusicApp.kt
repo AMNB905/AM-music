@@ -147,6 +147,10 @@ class AppContainer(context: Context, imageLoader: ImageLoader) {
         playbackManager.networkResolver = { song ->
             onlineMusicRepository.freshStreamUrl(song)
         }
+        // 0.7.51 保底一档：FLAC 直链放不出来时，同源换 320K mp3（只降码率，不换音源）
+        playbackManager.fallbackResolver = { song ->
+            onlineMusicRepository.freshStreamUrl(song, "320")
+        }
 
         // 0.7.34 未登录禁止播放：所有起播/切歌/继续播都要过这道闸；
         // 登出时立刻暂停，不让声音在登出后继续。

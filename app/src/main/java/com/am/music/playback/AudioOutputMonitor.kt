@@ -48,8 +48,14 @@ object AudioOutputMonitor : BaseAudioProcessor() {
     @Volatile
     var bandwidthMeter: BandwidthMeter? = null
 
+    /** 探针是否真的挂在解码链上。没挂上（退回原生 sink）时，PCM 判定必须停用，否则会误杀。 */
+    @Volatile
+    var attached: Boolean = false
+        private set
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         // 只测量、不改音频：格式原样透传，遇到非 PCM 编码也不影响播放（只是测不到）
+        attached = true
         return inputAudioFormat
     }
 
