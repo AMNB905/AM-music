@@ -1,13 +1,13 @@
 {
   "latest": {
-    "code": 153,
-    "name": "0.7.40",
-    "url": "https://music.xiaorou.top/dl/Nova-0.7.40.apk",
-    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.40/Nova-0.7.40.apk",
-    "notes": "1.解决应用内更新偶尔提示「下载不完整」、更新失败的问题\n2.修复网络不稳定时更新包下载中断后无法继续的问题\n3.优化更新下载方式，默认从官方服务器下载，失败时自动切换备用线路并重试\n4.新增安装包完整性校验，下载异常时会自动重新下载",
-    "asset": "Nova-0.7.40.apk",
+    "code": 154,
+    "name": "0.7.41",
+    "url": "https://music.xiaorou.top/dl/Nova-0.7.41.apk",
+    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.41/Nova-0.7.41.apk",
+    "notes": "1.解决歌单拖动排序时卡片被交换动画带偏、不跟手的问题\n2.修复拖动过程中歌曲位置反复跳动的问题\n3.优化拖动体验，卡片紧贴手指，其他歌曲即时让位\n4.新增按实际行高判断落点，长歌单拖到后面也能放准",
+    "asset": "Nova-0.7.41.apk",
     "size": 3157997,
-    "sha256": "312a124a50a20116c43b57180bab00ae4d7317c046219331f236c447a9a42f31"
+    "sha256": "03cce3516f1349543427db4420ede8e9e53f0017c84f2dedfa730fb67c5af721"
   },
   "force": {
     "belowCode": 29,
