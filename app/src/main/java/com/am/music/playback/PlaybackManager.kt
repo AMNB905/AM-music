@@ -549,18 +549,29 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     /**
      * 定时关闭到点时的暂停出口。和用户手动暂停走同一条渐隐曲线，
      * 半夜被「咔」一下断掉是最难受的收尾。
+     *
+     * 这里一律投到主线程再读 controller：调用方可能是定时器协程（Default 线程）或
+     * 系统广播（Binder 线程），而 Media3 的 MediaController 有线程断言，跨线程读
+     * `isPlaying` 会直接抛异常——被 runCatching 吞掉后表现为「到点了没停」。
      */
     fun pauseForSleepTimer() {
-        val connected = controller ?: return
-        if (connected.isPlaying) pauseWithFade(connected) else runCatching { connected.pause() }
+        scope.launch {
+            val connected = controller ?: return@launch
+            if (connected.isPlaying) pauseWithFade(connected) else runCatching { connected.pause() }
+        }
     }
 
     /** 0.7.34：登出即暂停（未登录不可播放，退出登录时不让声音继续）。 */
     fun pauseNow() {
-        val connected = controller ?: return
-        wantPlaying = false
-        if (connected.isPlaying) pauseWithFade(connected) else runCatching { connected.pause() }
+        scope.launch {
+            val connected = controller ?: return@launch
+            wantPlaying = false
+            if (connected.isPlaying) pauseWithFade(connected) else runCatching { connected.pause() }
+        }
     }
+
+    /** 播放器是否已经连上（定时关闭的广播/服务需要据此决定要不要重试）。 */
+    val isConnected: Boolean get() = controller != null
 
     /**
      * 暂停不硬切：240ms 内把音量推到 0 再 pause；停完立刻复位音量到 1，

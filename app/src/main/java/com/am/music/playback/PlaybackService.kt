@@ -2,6 +2,8 @@ package com.am.music.playback
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -29,6 +31,56 @@ class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** 定时关闭看门狗与渐隐用的主线程调度器（服务主线程 = 播放器所属线程）。 */
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var sleepFading = false
+
+    /**
+     * 定时关闭看门狗（0.7.38）。
+     *
+     * 为什么放在服务里：定时关闭以前只有 Application 层一条协程在数，App 一进后台被冻结，
+     * 到点就没人叫停。播放服务是跟着「正在播放」活的（还有 WAKE_MODE_LOCAL 的 CPU 锁），
+     * 每秒查一次截止时刻，比 UI 协程可靠得多；哪怕系统闹钟被厂商拦住，只要歌还在放，
+     * 这里也能准点停。
+     */
+    private val sleepWatchdog = object : Runnable {
+        override fun run() {
+            runCatching { enforceSleepDeadline() }
+            mainHandler.postDelayed(this, 1_000L)
+        }
+    }
+
+    private fun enforceSleepDeadline() {
+        val player = session?.player ?: return
+        if (!hasSleepDeadline()) return
+        if (!sleepDeadlineOverdue()) return
+        clearSleepDeadline()
+        // 没在播就不用渐隐了，直接把状态复位
+        if (player.isPlaying) fadeOutAndPause(player)
+    }
+
+    /** 到点不硬切：240ms 内把音量推到 0 再暂停，停完复位音量（否则下次播放一片死寂）。 */
+    private fun fadeOutAndPause(player: Player) {
+        if (sleepFading) return
+        sleepFading = true
+        val steps = 6
+        var i = 0
+        val step = object : Runnable {
+            override fun run() {
+                i++
+                if (i >= steps) {
+                    runCatching { player.pause() }
+                    runCatching { player.volume = 1f }
+                    sleepFading = false
+                    return
+                }
+                runCatching { player.volume = 1f - i.toFloat() / steps }
+                mainHandler.postDelayed(this, 40L)
+            }
+        }
+        step.run()
+    }
 
     /** 音乐类音频属性；是否独占焦点由设置决定，见下方 [applyMixMode]。 */
     private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
@@ -145,6 +197,9 @@ class PlaybackService : MediaSessionService() {
                 session?.let { s -> runCatching { onUpdateNotification(s) } }
             }
         }
+
+        // 定时关闭看门狗：跟着服务起落，不依赖 UI 或 Application 协程是否被冻结
+        mainHandler.postDelayed(sleepWatchdog, 1_000L)
     }
 
     /** 独占焦点 = 别人一出声本 App 让路；允许同时播放 = 不请求焦点，两路声音并存。 */
@@ -163,6 +218,12 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         scope.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
+        // 服务是跟着「正在播放」走的：停在这里说明播放已经结束，
+        // 还没到点的定时关闭就不再对下一次播放生效（否则今晚设的定时会在明天一开播就误停）。
+        runCatching {
+            if (session?.player?.isPlaying != true) clearSleepDeadline()
+        }
         session?.run {
             player.release()
             release()

@@ -47,12 +47,14 @@ class SleepTimer(
         job?.cancel()
         val totalMs = minutes * 60_000L
         _remainingSeconds.value = minutes * 60L
+        val deadline = SystemClock.elapsedRealtime() + totalMs
+        // 截止时刻先落到存档里，再排闹钟：这两步都在调用线程同步完成，
+        // 不依赖协程被调度——App 马上被切到后台也不会漏排。
+        context.setSleepDeadline(System.currentTimeMillis() + totalMs, deadline)
+        context.scheduleSleepAlarm(deadline)
         // 倒计时按「墙钟」算，不按「delay 被调用了几次」：Doze / 后台冻结时 delay 会被推迟，
         // 逐次 -1 会让 30 分钟变成 40 分钟；用截止时间戳则醒来一次就把差额补回来。
         job = scope.launch {
-            val deadline = SystemClock.elapsedRealtime() + totalMs
-            // 系统闹钟兜底：协程被 Doze / 厂商省电推迟时，闹钟照样能到点叫暂停
-            context.scheduleSleepAlarm(deadline)
             while (true) {
                 val leftMs = deadline - SystemClock.elapsedRealtime()
                 if (leftMs <= 0L) break
@@ -61,12 +63,14 @@ class SleepTimer(
             }
             // 先清零再回调，设置页那一行当场从「还剩 00:01」变回「未开启」
             _remainingSeconds.value = 0L
+            context.clearSleepDeadline()
             runCatching { onExpire() }
         }
     }
 
     fun cancel() {
         context.cancelSleepAlarm()
+        context.clearSleepDeadline()
         job?.cancel()
         job = null
         _remainingSeconds.value = 0L
