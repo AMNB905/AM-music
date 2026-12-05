@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -62,7 +63,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.am.music.ui.theme.Motion
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -303,91 +306,58 @@ fun PlaylistDetailScreen(
                         subtitle = "换个词试试",
                         modifier = Modifier.weight(1f),
                     )
-                } else LazyColumn(
-                    state = lazyListState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = bottomBarInset()),
-                ) {
+                } else {
                     val songRows = displaySongs.keyedRows { it.key }
-                    itemsIndexed(songRows, key = { _, row -> row.first }) { index, row ->
-                        val song = row.second
-                        val rowKey = row.first
-                        val isDragging = dragState.dragging(rowKey)
-                        // 拖动期间整张列表不做位置交换动画：被拎那行贴着手指走，
-                        // 其它行只是瞬间让出一格的空位。顺序等松手才提交。
-                        val dragY = if (isDragging) dragState.offsetFor(rowKey) else dragState.shiftFor(index)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .animateItem(
-                                    placementSpec = null,
-                                    fadeInSpec = tween(280),
-                                    fadeOutSpec = tween(170),
-                                )
-                                .zIndex(if (isDragging) 2f else 0f)
-                                .graphicsLayer {
-                                    translationY = dragY
-                                    if (isDragging) {
-                                        val s = 1.02f
-                                        scaleX = s
-                                        scaleY = s
-                                    }
-                                }
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (isDragging) {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f)
-                                    } else {
-                                        Color.Transparent
-                                    }
-                                )
-                                .pressFeedback(scale = 1f, dim = 0.05f)
-                                // 长按整行拎起来，松手才把新顺序写回库
-                                .dragToReorder(dragState, rowKey, index, enabled = !searching)
-                                .pointerInput(rowKey, index) {
-                                    detectTapGestures(onTap = { playAction(displaySongs, index) })
-                                }
-                                .padding(start = 24.dp, end = 24.dp, top = 9.dp, bottom = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    Box(Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = lazyListState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = bottomBarInset()),
                         ) {
-                            AlbumArt(uri = song.albumArtUri, size = 48.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = song.title,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = if (playbackState.currentSong?.key == song.key) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            itemsIndexed(songRows, key = { _, row -> row.first }) { index, row ->
+                                val song = row.second
+                                val rowKey = row.first
+                                val isDragging = dragState.dragging(rowKey)
+                                // 只有「让位」这一点点过渡；被拎那行不在这层画，动不到它
+                                val shiftY by animateFloatAsState(
+                                    targetValue = dragState.shiftFor(index),
+                                    animationSpec = tween(110),
+                                    label = "reorderShift",
                                 )
-                                Text(
-                                    text = song.artist,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                PlaylistSongRow(
+                                    song = song,
+                                    isCurrent = playbackState.currentSong?.key == song.key,
+                                    isDragging = isDragging,
+                                    showHandle = !searching,
+                                    onMore = { actionSong = song },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        // 被拎那行在列表里只占位：透明，不参与任何位移
+                                        .graphicsLayer {
+                                            translationY = shiftY
+                                            if (isDragging) alpha = 0f
+                                        }
+                                        .pressFeedback(scale = 1f, dim = 0.05f)
+                                        .dragToReorder(dragState, rowKey, index, enabled = !searching)
+                                        .pointerInput(rowKey, index) {
+                                            detectTapGestures(onTap = { playAction(displaySongs, index) })
+                                        },
                                 )
                             }
-                            MotionIconButton(onClick = { actionSong = song }) {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "更多操作",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                )
-                            }
-                            if (!searching) Icon(
-                                imageVector = Icons.Default.DragHandle,
-                                contentDescription = "拖动排序",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                    alpha = if (isDragging) 0.9f else 0.35f,
-                                ),
+                        }
+                        // 空中的那张卡：脱离列表排版，只跟手指走。列表滚、别的行让位都碰不到它。
+                        val draggingSong = dragState.draggingKey
+                            ?.let { k -> songRows.firstOrNull { it.first == k }?.second }
+                        if (draggingSong != null) {
+                            PlaylistSongRow(
+                                song = draggingSong,
+                                isCurrent = playbackState.currentSong?.key == draggingSong.key,
+                                isDragging = true,
+                                showHandle = !searching,
+                                onMore = {},
                                 modifier = Modifier
-                                    .padding(start = 4.dp)
-                                    .size(24.dp),
+                                    .fillMaxWidth()
+                                    .offset { IntOffset(0, dragState.overlayTopPx.roundToInt()) },
                             )
                         }
                     }
@@ -406,4 +376,81 @@ fun PlaylistDetailScreen(
         )
     }
 }
+
+/**
+ * 歌单里的一行。列表里和拖动层的卡片共用同一份，拎起来时才不会「长得不一样」。
+ * 被拎时的浮起外观（底色 + 1.02 倍）只在这里定义一次。
+ */
+@Composable
+private fun PlaylistSongRow(
+    song: com.am.music.data.model.Song,
+    isCurrent: Boolean,
+    isDragging: Boolean,
+    showHandle: Boolean,
+    onMore: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .zIndex(if (isDragging) 3f else 0f)
+            .graphicsLayer {
+                if (isDragging) {
+                    scaleX = 1.02f
+                    scaleY = 1.02f
+                }
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                if (isDragging) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
+                } else {
+                    Color.Transparent
+                },
+            )
+            .padding(start = 24.dp, end = 24.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AlbumArt(uri = song.albumArtUri, size = 48.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = song.title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (isCurrent) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = song.artist,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        MotionIconButton(onClick = onMore) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "更多操作",
+                tint = MaterialTheme.colorScheme.secondary,
+            )
+        }
+        if (showHandle) Icon(
+            imageVector = Icons.Default.DragHandle,
+            contentDescription = "拖动排序",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                alpha = if (isDragging) 0.9f else 0.35f,
+            ),
+            modifier = Modifier
+                .padding(start = 4.dp)
+                .size(24.dp),
+        )
+    }
+}
+
 

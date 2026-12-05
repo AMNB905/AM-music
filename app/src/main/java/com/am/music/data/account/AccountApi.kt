@@ -591,12 +591,24 @@ data class UserSummary(
     val online: Boolean,
     val lastActiveAt: String,
     val friendStatus: String,
+    /** 正在听的那首歌（服务端 statusSong 是曲目 JSON 字符串，没在听就是空）。 */
+    val statusSong: com.am.music.data.model.Song? = null,
+    val statusCover: String = "",
+    val statusLyric: String = "",
 ) {
     val displayName: String get() = nickname.ifBlank { username }
 
     /** 「在线」或「最后上线 X」，好友列表右侧那行字。 */
     val presenceText: String
         get() = if (online) "在线" else formatLastSeen(lastActiveAt)
+
+    /** 一行「正在听」：优先用曲目本身，服务端只给了文案时退回文案。 */
+    val listeningText: String
+        get() = when {
+            statusSong != null -> "正在听《${statusSong.title}》"
+            statusText.isNotBlank() -> statusText
+            else -> ""
+        }
 
     companion object {
         fun fromJson(o: JSONObject): UserSummary = UserSummary(
@@ -609,6 +621,11 @@ data class UserSummary(
             online = o.optBoolean("online"),
             lastActiveAt = o.optString("lastActiveAt"),
             friendStatus = o.optString("friendStatus"),
+            statusSong = o.optString("statusSong").takeIf { it.isNotBlank() }?.let {
+                runCatching { CloudLibraryCodec.songFromJson(JSONObject(it)) }.getOrNull()
+            },
+            statusCover = o.optString("statusCover"),
+            statusLyric = o.optString("statusLyric"),
         )
     }
 }

@@ -158,6 +158,8 @@ private val BOTTOM_BARS_HIDDEN_ROUTES = setOf(
     Screen.Player.route,
     Screen.Queue.route,
     Screen.Recognize.route,
+    // 歌单详情也是一整页内容（拖动排序要靠满屏高度），底部浮岛会挡住最后几首
+    Screen.PlaylistDetail.route,
     Screen.Account.route,
     Screen.Friends.route,
     Screen.ListenTogether.route,

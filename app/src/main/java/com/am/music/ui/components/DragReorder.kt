@@ -95,6 +95,18 @@ class DragReorderState internal constructor(
     /** 被拎那行要叠的位移：纯手指位移，别的行是 0。 */
     fun offsetFor(key: String): Float = if (draggingKey == key) dragOffset else 0f
 
+    /** 拎起来那一刻它在视口里的顶部（px），用来把空中的卡片接到手指上。 */
+    private var startTopPx = 0f
+
+    /**
+     * 被拎那行此刻应该出现在视口里的顶部。
+     *
+     * 拖动层直接按这个值画卡片，不经过 LazyColumn 排版：列表怎么滚、别的行怎么让位，
+     * 都动不到它——上一版就是因为卡片还挂在列表格子里，格子的位置一变（哪怕没有动画）
+     * 看起来就是「卡片上下跳一下」。
+     */
+    val overlayTopPx: Float get() = startTopPx + dragOffset
+
     /**
      * 其它行给被拎那行让出的空位：起点到落点之间的整段各让一行，
      * 其余的 0。瞬间生效，不做插值动画。
@@ -114,6 +126,9 @@ class DragReorderState internal constructor(
         targetIndex = index
         dragOffset = 0f
         autoScrollDir = 0
+        // 记下它此刻在视口里的真实顶部：空中的卡片从这里起步，之后只听手指的
+        startTopPx = listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.key == key }?.offset?.toFloat() ?: 0f
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 

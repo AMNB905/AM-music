@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.tween
 import coil.compose.AsyncImage
@@ -64,6 +65,7 @@ import com.am.music.ui.components.bottomBarInset
 import com.am.music.ui.components.statusBarTopPadding
 import com.am.music.ui.theme.Motion
 import com.am.music.ui.theme.pressFeedback
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -98,7 +100,14 @@ fun FriendsScreen(
         loading = false
     }
 
-    LaunchedEffect(Unit) { reload() }
+    // 在线状态 / 正在听是「活的」：进页面先拉一次，之后每 20 秒静默刷一遍，
+    // 对方上下线、换歌都会自己跟上，不用退出重进
+    LaunchedEffect(Unit) {
+        while (true) {
+            reload()
+            delay(20_000)
+        }
+    }
 
     Column(modifier.fillMaxSize()) {
         Spacer(Modifier.height(statusBarTopPadding()))
@@ -504,11 +513,22 @@ private fun UserCard(
                 text = buildString {
                     append("@").append(user.username)
                     if (alias.isNotBlank()) append(" · ").append(user.displayName)
-                    if (user.statusText.isNotBlank()) append(" · ").append(user.statusEmoji).append(user.statusText)
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // 「正在听」单独一行：好友刚发的在听状态直接能看见，不用点进主页
+            val listening = user.listeningText
+            if (listening.isNotBlank()) {
+                Text(
+                    text = user.statusEmoji + listening,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (user.online) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         trailing()
     }
