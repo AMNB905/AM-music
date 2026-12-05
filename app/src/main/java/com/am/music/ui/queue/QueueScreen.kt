@@ -72,25 +72,20 @@ import com.am.music.AppContainer
 import com.am.music.data.model.Song
 import com.am.music.ui.components.AlbumArt
 import com.am.music.ui.components.AmAlertDialog
+import com.am.music.ui.components.DRAG_ROW_HEIGHT
+import com.am.music.ui.components.DragReorderState
 import com.am.music.ui.components.IconAppear
 import com.am.music.ui.components.MotionIconButton
+import com.am.music.ui.components.dragToReorder
 import com.am.music.ui.components.keyedRows
+import com.am.music.ui.components.rememberDragReorderState
 import com.am.music.util.CrashBreadcrumb
 import com.am.music.ui.components.PhaseTransition
 import com.am.music.ui.theme.Motion
 import com.am.music.ui.theme.pressFeedback
 
-/** 队列行的固定高度：拖动排序靠它换算「挪了几格」。 */
-private val ROW_HEIGHT = 68.dp
-
-/** 手指进到这个距离以内，就开始自动滚屏。 */
-private val DRAG_EDGE = 96.dp
-
-/** 自动滚屏每帧走多远：约 4 行/秒，快但不飘。 */
-private val AUTO_SCROLL_STEP = 11.dp
-
-/** 一帧里最多补几次位，防止极端滚动下一直循环。 */
-private const val MAX_SWAPS_PER_FRAME = 6
+/** 队列行的固定高度：拖动排序靠它换算「挪了几格」，与歌单详情同一个值。 */
+private val ROW_HEIGHT = DRAG_ROW_HEIGHT
 
 @Composable
 fun QueueScreen(
@@ -103,79 +98,19 @@ fun QueueScreen(
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
     var showClearDialog by remember { mutableStateOf(false) }
 
-    // 拖动排序的现场：哪一首在被拖、它此刻排在第几格、相对自己那一格偏了多少
-    var draggingKey by remember { mutableStateOf<String?>(null) }
-    var dragIndex by remember { mutableIntStateOf(-1) }
-    var dragOffset by remember { mutableFloatStateOf(0f) }
-    // 拖到列表上下边缘时自动滚屏的方向：-1 往上、1 往下、0 不滚
-    var autoScrollDir by remember { mutableIntStateOf(0) }
-
     val listState = rememberLazyListState()
     val queue = state.queue
     val queueState = rememberUpdatedState(queue)
-    val density = LocalDensity.current
-    val rowPx = with(density) { ROW_HEIGHT.toPx() }
-    val edgePx = with(density) { DRAG_EDGE.toPx() }
-    val scrollStepPx = with(density) { AUTO_SCROLL_STEP.toPx() }
-    val haptics = LocalHapticFeedback.current
     val openPlayerHandler by rememberUpdatedState(onOpenPlayer)
     val playHandler by rememberUpdatedState<(Int) -> Unit>({ viewModel.playAt(it) })
 
-    /** 越半行就真的换一格：换完把偏移折算回去，手感还是「拎在手里」。 */
-    fun settleDrag() {
-        var guard = 0
-        while (guard++ < MAX_SWAPS_PER_FRAME) {
-            val count = queueState.value.size
-            if (dragIndex < 0) return
-            if (dragOffset > rowPx / 2f && dragIndex < count - 1) {
-                viewModel.moveBy(dragIndex, 1)
-                dragIndex++
-                dragOffset -= rowPx
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            } else if (dragOffset < -rowPx / 2f && dragIndex > 0) {
-                viewModel.moveBy(dragIndex, -1)
-                dragIndex--
-                dragOffset += rowPx
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            } else {
-                return
-            }
-        }
-    }
-
-    /** 按被拖那行当前在屏幕上的位置，决定要不要开始滚屏。 */
-    fun updateAutoScroll() {
-        val key = draggingKey
-        if (key == null) {
-            autoScrollDir = 0
-            return
-        }
-        val info = listState.layoutInfo
-        val item = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return
-        val viewportH = info.viewportSize.height
-        if (viewportH <= 0) return
-        val top = item.offset + dragOffset
-        val bottom = top + rowPx
-        autoScrollDir = when {
-            top < edgePx -> -1
-            bottom > viewportH - edgePx -> 1
-            else -> 0
-        }
-    }
-
-    // 滚屏循环：手指停在边缘就不动，列表自己走，滚过的像素补给被拖那行，它才不会掉队
-    LaunchedEffect(autoScrollDir, draggingKey) {
-        if (draggingKey == null || autoScrollDir == 0) return@LaunchedEffect
-        while (dragIndex >= 0) {
-            val dir = autoScrollDir
-            if (dir == 0) break
-            val consumed = listState.scrollBy(scrollStepPx * dir)
-            if (consumed == 0f) break
-            dragOffset += consumed
-            settleDrag()
-            withFrameNanos { }
-        }
-    }
+    // 拖动排序与歌单详情共用同一套「长按拎起来」：越半行换一格、边缘自动滚、松手才提交
+    val dragState = rememberDragReorderState(
+        listState = listState,
+        itemCount = { queueState.value.size },
+        onMove = { from, to -> viewModel.moveBy(from, to - from) },
+        onFinished = { viewModel.commitOrder() },
+    )
 
     // 打开队列先落在正在播那首附近：以前每次都从第一首开始翻，用户得自己找
     var jumpedOnce by remember { mutableStateOf(false) }
@@ -275,11 +210,13 @@ fun QueueScreen(
                     // 重复曲目会两行一起变成「正在拖」，手势也会指错行
                     val rowKey = row.first
                     val isCurrent = index == state.currentIndex
-                    val isDragging = draggingKey == rowKey
+                    val isDragging = dragState.dragging(rowKey)
                     // 拖动时这一格自己不再跟随列表动画，交给手指；其它行正常做位置动画
-                    val dragY = if (isDragging) dragOffset else 0f
+                    val dragY = dragState.offsetFor(rowKey)
                     QueueSongRow(
                         song = song,
+                        rowKey = rowKey,
+                        index = index,
                         isCurrent = isCurrent,
                         isDragging = isDragging,
                         progress = if (isCurrent && state.durationMs > 0) {
@@ -300,27 +237,7 @@ fun QueueScreen(
                             )
                             viewModel.removeAt(index)
                         },
-                        onDragStart = {
-                            draggingKey = rowKey
-                            // 拖动期间队列顺序就是屏幕上的顺序，直接用这行现在的坐标
-                            dragIndex = index
-                            dragOffset = 0f
-                            autoScrollDir = 0
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        },
-                        onDrag = { amount ->
-                            dragOffset += amount
-                            settleDrag()
-                            updateAutoScroll()
-                        },
-                        onDragEnd = {
-                            // 松手才把新顺序同步给播放器：一次 moveMediaItem，而不是每换一格一次
-                            viewModel.commitOrder()
-                            draggingKey = null
-                            dragIndex = -1
-                            dragOffset = 0f
-                            autoScrollDir = 0
-                        },
+                        dragState = dragState,
                         modifier = Modifier
                             .animateItem(
                                 placementSpec = if (isDragging) null else spring(
@@ -339,7 +256,6 @@ fun QueueScreen(
                                     scaleY = s
                                 }
                             },
-                        dragKey = rowKey,
                     )
                 }
             }
@@ -463,16 +379,15 @@ fun QueueScreen(
 @Composable
 private fun QueueSongRow(
     song: Song,
+    rowKey: String,
+    index: Int,
     isCurrent: Boolean,
     isDragging: Boolean,
     progress: Float?,
     onPlay: () -> Unit,
     onRemove: () -> Unit,
-    onDragStart: () -> Unit,
-    onDrag: (Float) -> Unit,
-    onDragEnd: () -> Unit,
+    dragState: DragReorderState,
     modifier: Modifier = Modifier,
-    dragKey: String,
 ) {
     val emphasis by animateFloatAsState(
         targetValue = if (isCurrent) 1f else 0f,
@@ -480,9 +395,6 @@ private fun QueueSongRow(
         label = "queueEmphasis",
     )
     // 排序一变，行里的回调就是新的一份：手势节点不重启，但要一直拿到最新的那几个 lambda
-    val dragStartHandler by rememberUpdatedState(onDragStart)
-    val dragHandler by rememberUpdatedState(onDrag)
-    val dragEndHandler by rememberUpdatedState(onDragEnd)
     val playHandler by rememberUpdatedState(onPlay)
 
     Row(
@@ -499,18 +411,9 @@ private fun QueueSongRow(
                     Color.Transparent
                 },
             )
-            .pointerInput(dragKey) {
-                detectDragGesturesAfterLongPress(
-                    onDragStart = { dragStartHandler() },
-                    onDrag = { change, amount ->
-                        change.consume()
-                        dragHandler(amount.y)
-                    },
-                    onDragEnd = { dragEndHandler() },
-                    onDragCancel = { dragEndHandler() },
-                )
-            }
-            .pointerInput(dragKey) {
+            // 长按整行拎起来：与歌单详情共用同一套拖拽手感
+            .dragToReorder(dragState, rowKey, index)
+            .pointerInput(rowKey) {
                 detectTapGestures(onTap = { playHandler() })
             }
             .padding(horizontal = 16.dp),
