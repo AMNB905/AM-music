@@ -1,13 +1,16 @@
 {
   "latest": {
-    "code": 157,
-    "name": "0.7.44",
-    "url": "https://music.xiaorou.top/dl/Nova-0.7.44.apk",
-    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.44/Nova-0.7.44.apk",
-    "notes": "1.解决歌单拖动到列表上下边缘自动滚动时突然脱手的问题\n2.修复听歌成就打不开、时长统计不完整的问题\n3.优化听歌记录上报：断网或后台被关闭时先保存，下次联网自动补传\n4.新增播放页自定义封面：长按封面可选图片或视频，支持自定义裁剪，裁剪比例与原封面一致",
-    "asset": "Nova-0.7.44.apk",
-    "size": 3190765,
-    "sha256": "9428aa595deeb06a6a3e6c0ced007087b7b458acb10bfdc9882569894a175e56"
+    "code": 158,
+    "name": "0.7.45",
+    "url": "https://music.xiaorou.top/dl/Nova-0.7.45.apk",
+    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.45/Nova-0.7.45.apk",
+    "notes": "1.解决播放页视频封面错位的问题：封面只支持图片，裁剪比例与原封面一致\n2.修复汽水推荐流只加载 6 首、切完后不再补新歌的问题\n3.优化新推荐歌曲统一接到队列末尾，不再插到当前歌后面打乱顺序\n4.新增多音源自动兜底：当前音源失效时自动在其他音源找同一首歌，并提示是否切换\n5.优化听歌成就本地秒开：先用本地数据展示，云端数据到了再刷新",
+    "asset": "Nova-0.7.45.apk",
+    "size": 3174381,
+    "sha256": "3cf6c0b84a0c4587529e2e18f0eae8a6521896af02ad9ada58fc611cdc34117e"
   },
-  "force": { "belowCode": 29, "message": "当前版本过旧，请更新到最新版后继续使用" }
+  "force": {
+    "belowCode": 29,
+    "message": "当前版本过旧，请更新到最新版后继续使用"
+  }
 }
