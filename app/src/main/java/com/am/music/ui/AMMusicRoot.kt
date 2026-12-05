@@ -160,6 +160,9 @@ private val BOTTOM_BARS_HIDDEN_ROUTES = setOf(
     Screen.Recognize.route,
     // 歌单详情也是一整页内容（拖动排序要靠满屏高度），底部浮岛会挡住最后几首
     Screen.PlaylistDetail.route,
+    // 本地歌单（我喜欢的 / 最近听过）同样是整页列表，浮岛会挡住最后几首，拖动也容易误触
+    Screen.Favorites.route,
+    Screen.Recent.route,
     Screen.Account.route,
     Screen.Friends.route,
     Screen.ListenTogether.route,
