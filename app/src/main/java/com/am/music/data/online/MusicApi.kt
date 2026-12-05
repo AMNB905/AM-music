@@ -870,7 +870,7 @@ class MusicApi(
         private const val PLAYLIST_TIMEOUT_MS = 90_000
 
         /** 汽水推荐流一页要多少首：上游一次只给 6，服务端并行拼到这么多。 */
-        private const val FEED_PAGE_SIZE = 30
+        private const val FEED_PAGE_SIZE = 6
         private const val USER_AGENT = "AMMusic/0.6.41 (Android)"
 
         // 正则已随解析函数迁到 MusicParsing.kt

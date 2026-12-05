@@ -75,7 +75,7 @@ class QishuiFeedController(
                 cooldownUntil = 0L
                 val page = fetch(emptyList(), session)
                 val songs = page?.songs
-                // 服务端一次拼一页（默认 30 首）：session 用它给的下一轮值
+                // 每次只取一小批（6 首），靠预加载接力；session 用它给的下一轮值
                 page?.let { session = it.nextSession }
                 if (songs.isNullOrEmpty()) {
                     withContext(Dispatchers.Main) { onError("推荐流暂时取不到，检查网络") }
@@ -112,7 +112,7 @@ class QishuiFeedController(
                 val known = fed.mapTo(HashSet()) { it.key }
                 var fresh = emptyList<Song>()
                 var round = 0
-                // 一页就是 30 首；万一这一页全是听过的，就顺着 nextSession 再要一页，
+                // 一批 6 首；万一这一批全是听过的，就顺着 nextSession 再要一批，
                 // 最多 [MAX_ROUNDS] 轮，别无限打接口
                 while (round < MAX_ROUNDS) {
                     round += 1
@@ -159,7 +159,8 @@ class QishuiFeedController(
     }
 
     private companion object {
-        const val PREFETCH_THRESHOLD = 3
+        /** 队尾剩 ≤1 首（即本批 6 首里已听完/切过 5 首）时才拉下一批，追加到队尾。 */
+        const val PREFETCH_THRESHOLD = 1
         const val INITIAL_ATTEMPTS = 3
         const val RETRY_DELAY_MS = 1200L
 
