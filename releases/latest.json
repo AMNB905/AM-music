@@ -1,16 +1,13 @@
 {
   "latest": {
-    "code": 156,
-    "name": "0.7.43",
-    "url": "https://music.xiaorou.top/dl/Nova-0.7.43.apk",
-    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.43/Nova-0.7.43.apk",
-    "notes": "1.解决「我喜欢的」拖动排序时卡片上下跳动的问题，拖动时卡片紧贴手指、其余歌曲自动让位\n2.修复「我喜欢的」「最近听过」页仍显示底部标签栏和小播放器的问题，进入后底部区域完全隐藏",
-    "asset": "Nova-0.7.43.apk",
-    "size": 3174381,
-    "sha256": "e4b653ae30246742f0461f79b8ececcedce607a0ea8d2010ee402ef2fc7b9ee1"
+    "code": 157,
+    "name": "0.7.44",
+    "url": "https://music.xiaorou.top/dl/Nova-0.7.44.apk",
+    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.44/Nova-0.7.44.apk",
+    "notes": "1.解决歌单拖动到列表上下边缘自动滚动时突然脱手的问题\n2.修复听歌成就打不开、时长统计不完整的问题\n3.优化听歌记录上报：断网或后台被关闭时先保存，下次联网自动补传\n4.新增播放页自定义封面：长按封面可选图片或视频，支持自定义裁剪，裁剪比例与原封面一致",
+    "asset": "Nova-0.7.44.apk",
+    "size": 3190765,
+    "sha256": "9428aa595deeb06a6a3e6c0ced007087b7b458acb10bfdc9882569894a175e56"
   },
-  "force": {
-    "belowCode": 29,
-    "message": "当前版本已停止支持，请更新到最新版后继续使用。"
-  }
+  "force": { "belowCode": 29, "message": "当前版本过旧，请更新到最新版后继续使用" }
 }
