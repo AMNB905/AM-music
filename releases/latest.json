@@ -1,14 +1,14 @@
 {
   "latest": {
-    "code": 151,
-    "name": "0.7.38",
-    "url": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.38/Nova-0.7.38.apk",
-    "notes": "修复定时关闭在后台不生效：截止时刻改为落到本地并交给播放服务每秒看守，App 被切后台、息屏、协程被冻结也能到点渐隐暂停；精确闹钟改用 USE_EXACT_ALARM 免手动授权，闹钟唤醒后等播放控制器连上再暂停。",
-    "asset": "Nova-0.7.38.apk",
+    "code": 152,
+    "name": "0.7.39",
+    "url": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.39/Nova-0.7.39.apk",
+    "notes": "歌单里的歌可以直接长按拖着排序了，手感和播放队列一样：拎起来跟着手指走，拖到屏幕边上会自动滚动，松手才保存。",
+    "asset": "Nova-0.7.39.apk",
     "size": 3157997
   },
   "force": {
     "belowCode": 29,
-    "message": "当前版本已停止支持（安全升级），请更新到最新版后继续使用。"
+    "message": "当前版本已停止支持，请更新到最新版后继续使用。"
   }
 }
