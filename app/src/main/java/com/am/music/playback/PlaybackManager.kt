@@ -189,6 +189,10 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         runCatching { connected.play() }
         recoveringKey = null
         cancelAutoRetry()
+        // 换了音源重新起算：新音源要自己证明它能出声
+        silentKey = null
+        silentAttempts = 0
+        silentHandledAt = 0L
         syncState()
         toast("已切到${candidate.platform?.label ?: "其他音源"}")
     }
@@ -198,6 +202,18 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
     /** 缓冲看门狗：卡住不动也要说话，别等 Media3 自己超时。 */
     private var bufferJob: Job? = null
+
+    /**
+     * 出声看门狗（0.7.47）：进度在走、PCM 也在流，但一直是静音 → 这首就是放不出声。
+     *
+     * 比等播放器报错有用得多：汽水解密坏掉时播放器自认为在播，只有 PCM 是 0。
+     * [silentKey] 记当前判过的是哪一首，[silentAttempts] 记已经处理到第几步：
+     * 第一次重签重连，还不行就直接探同款音源。
+     */
+    private var silentJob: Job? = null
+    private var silentKey: String? = null
+    private var silentAttempts = 0
+    private var silentHandledAt = 0L
 
     /**
      * 断网/重连失败后的自动重试：退避几次就收手，网络回来时自己接上，
@@ -219,6 +235,10 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
                 vIndex = item.vIndex
                 recoveringKey = null
                 bufferJob?.cancel()
+                // 换歌了：上一首「没声音」的判定不带到这一首
+                silentKey = null
+                silentAttempts = 0
+                silentHandledAt = 0L
                 // 已经换歌了，上一条「要不要切音源」的提问就不再成立
                 _sourceSwitch.value = null
             }
@@ -249,6 +269,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             wantPlaying = null
             syncState()
             updatePositionPolling()
+            updateSilentWatch(isPlaying)
         }
     }
 
@@ -1053,6 +1074,64 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     }
 
     /**
+     * 出声看门狗（0.7.47）：每秒看一眼「到底有没有声音」。
+     *
+     * 判定三件事同时成立才算「这首放不出声」，避免误伤：
+     * 1. 播放器是 READY 且在播（缓冲中交给 [watchBuffering]，暂停更不算）；
+     * 2. PCM 还在流（[AudioOutputMonitor.isProducing]），说明解码在正常出帧；
+     * 3. 缓冲区还有余量（≥[SILENT_MIN_AHEAD_MS]），说明不是网速饿死的——网慢会先表现为缓冲。
+     *
+     * 命中后分两步走：先重签直链重连（可能只是这条地址坏了）；还静音就直接探同款音源。
+     * 不只是「换源」，否则当前音源偶发坏一条地址时会被无谓地切走。
+     */
+    private fun updateSilentWatch(playing: Boolean) {
+        silentJob?.cancel()
+        silentJob = null
+        if (!playing) return
+        silentJob = scope.launch {
+            while (isActive) {
+                delay(1_000L)
+                runCatching { checkSilentPlayback() }
+            }
+        }
+    }
+
+    private fun checkSilentPlayback() {
+        val connected = controller ?: return
+        val song = _state.value.currentSong ?: return
+        if (!connected.isPlaying) return
+        if (connected.playbackState != Player.STATE_READY) return
+        // 起播头两秒不判：解码器刚起来、样本还没跑够，静音计时没意义
+        if (connected.currentPosition < SILENT_MIN_POSITION_MS) return
+        if (!AudioOutputMonitor.isProducing()) return
+        // 缓冲不足说明是网速问题（数据还没下来），静音是结果不是病因
+        val aheadMs = connected.bufferedPosition - connected.currentPosition
+        if (aheadMs < SILENT_MIN_AHEAD_MS) return
+        if (AudioOutputMonitor.silentForMs() < SILENT_TRIGGER_MS) return
+
+        if (silentKey != song.key) {
+            silentKey = song.key
+            silentAttempts = 0
+            silentHandledAt = 0L
+        }
+        val now = SystemClock.elapsedRealtime()
+        when {
+            // 第一步：换一条新直链试试（同源重连）
+            silentAttempts == 0 -> {
+                silentAttempts = 1
+                silentHandledAt = now
+                recover(prefix = "没有声音")
+            }
+            // 同源重连也还是静音：别再折腾这一条，直接找别的音源的同款
+            silentAttempts == 1 && now - silentHandledAt >= SILENT_RETRY_GAP_MS -> {
+                silentAttempts = 2
+                silentHandledAt = now
+                scope.launch { offerFallback(song, "这首放不出声音") }
+            }
+        }
+    }
+
+    /**
      * 自愈：丢掉失败的地址，重新签一条直链，从当前位置接着播。
      *
      * 缓存优先的曲目在这里会顺带「降级」成网络曲目（cachedQuality 置空），
@@ -1076,7 +1155,14 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
         scope.launch {
             if (wasPlaying) {
-                toast(if (song.cachedQuality != null) "缓存不全，改联网播…" else "网络不稳，重连中…")
+                toast(
+                    when {
+                        // 静音不是网络问题，别拿「重连中」糊弄用户
+                        prefix == "没有声音" -> "没有声音，重新取一次音频…"
+                        song.cachedQuality != null -> "缓存不全，改联网播…"
+                        else -> "网络不稳，重连中…"
+                    },
+                )
             }
             val url = runCatching { resolver(song) }.getOrNull()
             if (url.isNullOrBlank()) {
@@ -1268,5 +1354,17 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
         /** 断网后自动重试几次：退避 6s / 12s / 18s，够等到网络回来，又不会一直打接口。 */
         private const val AUTO_RETRY_MAX = 3
+
+        /** 连续静音多久判定「这首放不出声」：5 秒。正常的静音前奏很少超过 3–4 秒。 */
+        private const val SILENT_TRIGGER_MS = 5_000L
+
+        /** 起播后多久才开始判：解码器刚起、样本不足时的静音不算。 */
+        private const val SILENT_MIN_POSITION_MS = 2_000L
+
+        /** 缓冲区至少还有这么多才判无声：不够就是网速问题，不赖音源。 */
+        private const val SILENT_MIN_AHEAD_MS = 1_500L
+
+        /** 同源重连之后再等多久仍静音才去找别的音源。 */
+        private const val SILENT_RETRY_GAP_MS = 20_000L
     }
 }

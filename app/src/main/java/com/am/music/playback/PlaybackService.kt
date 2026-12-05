@@ -17,6 +17,7 @@ import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.am.music.AMMusicApp
@@ -147,7 +148,12 @@ class PlaybackService : MediaSessionService() {
             .setUpstreamDataSourceFactory(upstream)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-        val player = ExoPlayer.Builder(this)
+        // 带宽估算器自己留一份引用：出声看门狗要靠它区分「网慢」和「没声音」（0.7.47）
+        val bandwidthMeter = DefaultBandwidthMeter.Builder(this).build()
+        AudioOutputMonitor.bandwidthMeter = bandwidthMeter
+
+        val player = ExoPlayer.Builder(this, AudioProbeRenderersFactory(this))
+            .setBandwidthMeter(bandwidthMeter)
             .setMediaSourceFactory(DefaultMediaSourceFactory(cacheFactory))
             .setAudioAttributes(audioAttributes, handleAudioFocus(this))
             .setHandleAudioBecomingNoisy(true)
