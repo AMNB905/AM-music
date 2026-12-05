@@ -215,6 +215,13 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     private var silentAttempts = 0
     private var silentHandledAt = 0L
 
+    /** 上一次看到的播放位置与它变化的时刻：用来判「进度不走」。 */
+    private var lastHealthPos = -1L
+    private var lastHealthMoveAt = 0L
+
+    /** 播放器停在 IDLE 的起始时刻。 */
+    private var idleSince = 0L
+
     /**
      * 断网/重连失败后的自动重试：退避几次就收手，网络回来时自己接上，
      * 而不是让用户对着「连不上服务器」干等。
@@ -239,6 +246,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
                 silentKey = null
                 silentAttempts = 0
                 silentHandledAt = 0L
+                resetHealthTracking()
                 // 已经换歌了，上一条「要不要切音源」的提问就不再成立
                 _sourceSwitch.value = null
             }
@@ -269,7 +277,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             wantPlaying = null
             syncState()
             updatePositionPolling()
-            updateSilentWatch(isPlaying)
+            updateSilentWatch()
         }
     }
 
@@ -288,6 +296,7 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             restoreLastSession(connected)
             syncState()
             updatePositionPolling()
+            updateSilentWatch()
         }, ContextCompat.getMainExecutor(context))
     }
 
@@ -1074,59 +1083,126 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     }
 
     /**
-     * 出声看门狗（0.7.47）：每秒看一眼「到底有没有声音」。
+     * 播放健康看门狗（0.7.47 / 0.7.48）：每秒看一眼「这首到底放出来没有」。
      *
-     * 判定三件事同时成立才算「这首放不出声」，避免误伤：
-     * 1. 播放器是 READY 且在播（缓冲中交给 [watchBuffering]，暂停更不算）；
-     * 2. PCM 还在流（[AudioOutputMonitor.isProducing]），说明解码在正常出帧；
-     * 3. 缓冲区还有余量（≥[SILENT_MIN_AHEAD_MS]），说明不是网速饿死的——网慢会先表现为缓冲。
+     * 播放失败不止一种样子，这里按三条独立线索各判各的：
+     * - **拿不到音频信息**：进度条已播放/总时长都是 0（duration 取不到），播放器却自认为在播。
+     *   典型是解密后的流缺 sample table / 头信息坏了——不报错，但永远出不了声。
+     * - **进度卡住**：时长有、缓冲也够，位置却几秒不动，说明数据进来了但解不出帧。
+     * - **没有声音**：位置在走、PCM 也在流，但连续 5 秒全是数字静音（0）。
      *
-     * 命中后分两步走：先重签直链重连（可能只是这条地址坏了）；还静音就直接探同款音源。
-     * 不只是「换源」，否则当前音源偶发坏一条地址时会被无谓地切走。
+     * 三条都需要「不是网速问题」这个前提：缓冲区还有 ≥1.5 秒余量。网慢会先表现为缓冲不足，
+     * 那时候静音/卡顿只是结果，不赖音源（缓冲本身交给 [watchBuffering]）。
+     *
+     * 命中后分两步：先重签直链重连（可能只是这条地址坏了）；还不行就直接探同款音源。
      */
-    private fun updateSilentWatch(playing: Boolean) {
-        silentJob?.cancel()
-        silentJob = null
-        if (!playing) return
+    private fun updateSilentWatch() {
+        // 看门狗常驻：isPlaying=false 也可能是「0 秒 / 0 秒卡住」，靠 playing 判断会漏判
+        if (silentJob?.isActive == true) return
         silentJob = scope.launch {
             while (isActive) {
                 delay(1_000L)
-                runCatching { checkSilentPlayback() }
+                runCatching { checkPlaybackHealth() }
             }
         }
     }
 
-    private fun checkSilentPlayback() {
+    private fun resetHealthTracking() {
+        lastHealthPos = -1L
+        lastHealthMoveAt = 0L
+        idleSince = 0L
+    }
+
+    private fun checkPlaybackHealth() {
         val connected = controller ?: return
         val song = _state.value.currentSong ?: return
-        if (!connected.isPlaying) return
+        val now = SystemClock.elapsedRealtime()
+
+        // 用户已经按了暂停 / 播放结束：不判
+        if (!connected.playWhenReady) {
+            resetHealthTracking()
+            return
+        }
+
+        // 1) 播放器停在 IDLE：prepare 没走完或者索引坏了
+        if (connected.playbackState == Player.STATE_IDLE) {
+            if (idleSince == 0L) idleSince = now
+            if (now - idleSince >= STALL_TRIGGER_MS) onUnplayable(song, "播放器停住了", now)
+            return
+        }
+        idleSince = 0L
+
+        // 缓冲中交给 watchBuffering（它会在 20 秒后重连），这里只跟踪位置
+        if (connected.playbackState == Player.STATE_BUFFERING) {
+            trackPosition(connected, now)
+            return
+        }
         if (connected.playbackState != Player.STATE_READY) return
-        // 起播头两秒不判：解码器刚起来、样本还没跑够，静音计时没意义
-        if (connected.currentPosition < SILENT_MIN_POSITION_MS) return
+
+        val pos = trackPosition(connected, now)
+        val duration = connected.duration.let { if (it == C.TIME_UNSET) -1L else it }
+        val aheadMs = connected.bufferedPosition - pos
+        val stuckMs = now - lastHealthMoveAt
+
+        // 2) 时长 0 + 进度不走：音频信息根本没解析出来（进度条全 0），最该抓的一种
+        if (duration <= 0L && stuckMs >= STALL_TRIGGER_MS) {
+            onUnplayable(song, "拿不到音频信息", now)
+            return
+        }
+
+        // 3) 有缓冲、有位置，但 PCM 不出来：解不出帧
+        if (stuckMs >= STALL_TRIGGER_MS && aheadMs >= SILENT_MIN_AHEAD_MS &&
+            !AudioOutputMonitor.isProducing()
+        ) {
+            onUnplayable(song, "进度卡住", now)
+            return
+        }
+
+        // 4) 位置在走、PCM 也在流，但一直是静音
+        if (pos < SILENT_MIN_POSITION_MS) return
         if (!AudioOutputMonitor.isProducing()) return
-        // 缓冲不足说明是网速问题（数据还没下来），静音是结果不是病因
-        val aheadMs = connected.bufferedPosition - connected.currentPosition
         if (aheadMs < SILENT_MIN_AHEAD_MS) return
         if (AudioOutputMonitor.silentForMs() < SILENT_TRIGGER_MS) return
+        onUnplayable(song, "没有声音", now)
+    }
 
+    /** 记位置；返回当前位置。位置不动超过阈值时 [lastHealthMoveAt] 会一直停在原地。 */
+    private fun trackPosition(connected: MediaController, now: Long): Long {
+        val pos = connected.currentPosition.coerceAtLeast(0L)
+        if (pos != lastHealthPos) {
+            lastHealthPos = pos
+            lastHealthMoveAt = now
+        } else if (lastHealthMoveAt == 0L) {
+            lastHealthMoveAt = now
+        }
+        return pos
+    }
+
+    /**
+     * 判定一首歌放不出来：第一步同源重签重连，第二步才去找别的音源。
+     * [reason] 同时用于给用户的提示，所以要用「人话」。
+     */
+    private fun onUnplayable(song: Song, reason: String, now: Long) {
         if (silentKey != song.key) {
             silentKey = song.key
             silentAttempts = 0
             silentHandledAt = 0L
         }
-        val now = SystemClock.elapsedRealtime()
+        android.util.Log.d(
+            "NovaHealth",
+            "unplayable reason=$reason song=${song.title} attempts=$silentAttempts " +
+                "pos=${lastHealthPos} kbps=${AudioOutputMonitor.networkKbps()}",
+        )
         when {
-            // 第一步：换一条新直链试试（同源重连）
             silentAttempts == 0 -> {
                 silentAttempts = 1
                 silentHandledAt = now
-                recover(prefix = "没有声音")
+                recover(prefix = reason)
             }
-            // 同源重连也还是静音：别再折腾这一条，直接找别的音源的同款
             silentAttempts == 1 && now - silentHandledAt >= SILENT_RETRY_GAP_MS -> {
                 silentAttempts = 2
                 silentHandledAt = now
-                scope.launch { offerFallback(song, "这首放不出声音") }
+                scope.launch { offerFallback(song, reason) }
             }
         }
     }
@@ -1157,8 +1233,8 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
             if (wasPlaying) {
                 toast(
                     when {
-                        // 静音不是网络问题，别拿「重连中」糊弄用户
-                        prefix == "没有声音" -> "没有声音，重新取一次音频…"
+                        // 健康看门狗的三种原因都不是网络问题，别说成「重连中」
+                        prefix in HEALTH_REASONS -> "$prefix，重新取一次音频…"
                         song.cachedQuality != null -> "缓存不全，改联网播…"
                         else -> "网络不稳，重连中…"
                     },
@@ -1366,5 +1442,14 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
 
         /** 同源重连之后再等多久仍静音才去找别的音源。 */
         private const val SILENT_RETRY_GAP_MS = 20_000L
+
+        /**
+         * 判定「进度不走 / 拿不到音频信息」的时间：6 秒。
+         * 比缓冲看门狗（6 秒提示、20 秒重连）短一点，0 秒 / 0 秒这种一眼就能看出来的先动手。
+         */
+        private const val STALL_TRIGGER_MS = 6_000L
+
+        /** 健康看门狗给出的原因：这些都不是网络问题，提示文案要区别对待。 */
+        private val HEALTH_REASONS = setOf("没有声音", "拿不到音频信息", "进度卡住", "播放器停住了")
     }
 }
