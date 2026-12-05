@@ -1,5 +1,6 @@
 package com.am.music.playback
 
+import android.util.Log
 import com.am.music.data.model.Song
 import com.am.music.data.online.OnlineMusicRepository
 import com.am.music.data.online.QishuiFeedPage
@@ -84,6 +85,7 @@ class QishuiFeedController(
                 active = true
                 fed.clear()
                 fed.addAll(songs)
+                Log.d(TAG, "start: batch=${songs.size} nextSession=$session")
                 withContext(Dispatchers.Main) {
                     playbackManager.playContext(songs, 0)
                     onReady()
@@ -101,29 +103,44 @@ class QishuiFeedController(
         val current = state.currentSong
         // 用户去播别的歌（队列里已经没有推荐流成员）→ 退出续载，别把推荐混进正常队列
         if (current != null && fed.none { it.key == current.key }) {
+            Log.d(TAG, "context changed (${current.key} not in feed), stop preload")
             stop()
             return
         }
         val remaining = state.queue.size - state.currentIndex - 1
         if (remaining > PREFETCH_THRESHOLD) return
+        // 队列是否已经见底（当前就是最后一首）：见底且停播时，追加完要把新一批接上继续放
+        val atEnd = state.queue.isNotEmpty() && state.currentIndex >= state.queue.size - 1
+        Log.d(TAG, "prefetch trigger: remaining=$remaining atEnd=$atEnd fed=${fed.size} session=$session")
         inFlight = true
         scope.launch {
             try {
                 val known = fed.mapTo(HashSet()) { it.key }
                 var fresh = emptyList<Song>()
                 var round = 0
-                // 一批 6 首；万一这一批全是听过的，就顺着 nextSession 再要一批，
-                // 最多 [MAX_ROUNDS] 轮，别无限打接口
+                // 一批 6 首；万一这一批全是听过的或请求失败，就顺着 nextSession 换一批，
+                // 最多 [MAX_ROUNDS] 轮，轮与轮之间稍作退避，别无限打接口
                 while (round < MAX_ROUNDS) {
                     round += 1
-                    val page = fetch(fed.map { it.id }, session) ?: break
+                    val page = fetch(fed.map { it.id }, session)
+                    if (page == null) {
+                        Log.d(TAG, "round $round: request failed, retry")
+                        delay(RETRY_DELAY_MS)
+                        continue
+                    }
                     session = page.nextSession
-                    if (page.songs.isEmpty()) break
+                    if (page.songs.isEmpty()) {
+                        Log.d(TAG, "round $round: empty page, next session")
+                        delay(RETRY_DELAY_MS)
+                        continue
+                    }
                     fresh = page.songs.filter { it.key !in known }
+                    Log.d(TAG, "round $round: got ${page.songs.size}, fresh=${fresh.size}")
                     if (fresh.isNotEmpty()) break
                 }
                 if (fresh.isEmpty()) {
                     emptyRounds += 1
+                    Log.d(TAG, "no fresh after $round rounds, emptyRounds=$emptyRounds")
                     // 连续 3 次都补不到：退避 60 秒，避免空转打接口；之后 tick 会自然重试
                     if (emptyRounds >= 3) {
                         cooldownUntil = System.currentTimeMillis() + COOLDOWN_MS
@@ -135,6 +152,12 @@ class QishuiFeedController(
                 fed.addAll(fresh)
                 playbackManager.appendToQueue(fresh)
                 PlaybackNotice.brief("已续载 ${fresh.size} 首推荐")
+                Log.d(TAG, "appended ${fresh.size}, queue=${playbackManager.state.value.queue.size}")
+                // 队列见底已经停播的场景：把刚追加的第一首接上，避免「切完了就哑火」
+                if (atEnd && !playbackManager.state.value.isPlaying) {
+                    Log.d(TAG, "queue was dry, resume playback with appended songs")
+                    playbackManager.next()
+                }
             } finally {
                 inFlight = false
             }
@@ -159,19 +182,22 @@ class QishuiFeedController(
     }
 
     private companion object {
-        /** 队尾剩 ≤1 首（即本批 6 首里已听完/切过 5 首）时才拉下一批，追加到队尾。 */
-        const val PREFETCH_THRESHOLD = 1
+        /** 队尾剩 ≤2 首（即本批 6 首里已听完/切过 4 首）就拉下一批，追加到队尾。
+         *  比「剩 1 首」留一手余量：请求在途时用户再快切一首也赶得上。 */
+        const val PREFETCH_THRESHOLD = 2
         const val INITIAL_ATTEMPTS = 3
         const val RETRY_DELAY_MS = 1200L
 
-        /** 一轮全是重复时最多连着换几轮 session（每轮 6 首，3 轮够抽到新的了）。 */
-        const val MAX_ROUNDS = 3
+        /** 一轮全是重复/失败时最多连着换几轮 session。 */
+        const val MAX_ROUNDS = 4
 
         /** 连续多轮补不到新歌后的冷却时间。 */
         const val COOLDOWN_MS = 60_000L
 
         /** 兜底 tick 周期：比轮询阈值松，只为补漏，不制造额外请求。 */
         const val TICK_MS = 8_000L
+
+        const val TAG = "NovaFeed"
     }
 }
 
