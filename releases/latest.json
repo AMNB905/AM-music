@@ -1,13 +1,13 @@
 {
   "latest": {
-    "code": 159,
-    "name": "0.7.46",
-    "url": "https://music.xiaorou.top/dl/Nova-0.7.46.apk",
-    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.46/Nova-0.7.46.apk",
-    "notes": "1.优化自定义封面：改完立即全局生效，迷你播放器、队列、歌单、通知栏都同步换图\n2.新增点击系统媒体通知或灵动岛直接进入播放页",
-    "asset": "Nova-0.7.46.apk",
-    "size": 3174381,
-    "sha256": "de9dd16843003996df25b526b8e63b6bd6c7369395178f2202964136485a5fa0"
+    "code": 161,
+    "name": "0.7.48",
+    "url": "https://music.xiaorou.top/dl/Nova-0.7.48.apk",
+    "fallback": "https://github.com/AMNB905/Nova-APP/releases/download/v0.7.48/Nova-0.7.48.apk",
+    "notes": "1.修复部分歌曲进度条一直显示 0 秒、也不出声的问题：现在能自动发现并重新获取\n2.修复歌曲在播放但一直没有声音的问题，同样会自动处理\n3.新增发现放不出来时自动找其他音源的同款，并提示是否切换\n4.优化判断逻辑：只有网络正常、确实没声音或进度不动时才换源，网速慢不会误判",
+    "asset": "Nova-0.7.48.apk",
+    "size": 3190765,
+    "sha256": "7443eb156b486e4c96ea3f6533a32e0720373af98db06290b525c27abe41b5f3"
   },
   "force": {
     "belowCode": 29,
