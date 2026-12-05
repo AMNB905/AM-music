@@ -1216,6 +1216,9 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
     private fun trackPosition(connected: MediaController, now: Long): Long {
         val pos = connected.currentPosition.coerceAtLeast(0L)
         if (pos >= 1_200L) itemProgressed = true
+        // 修好之后真的放了一段：预算回满。这样同一首歌播到一半再断，还能再救一次，
+        // 而不是直接跳到「换源」；同时又要求真的播了十几秒，坏流不会被无限重取。
+        if (pos >= HEAL_PROGRESS_MS && repairStage == STAGE_RERESOLVED) repairStage = STAGE_NONE
         if (pos != lastHealthPos) {
             lastHealthPos = pos
             lastHealthMoveAt = now
@@ -1528,6 +1531,9 @@ class PlaybackManager(context: Context, private val settings: SettingsRepository
         private const val STAGE_NONE = 0
         private const val STAGE_RERESOLVED = 1
         private const val STAGE_GIVE_UP = 2
+
+        /** 修复后真的播到这个位置，就当修好了，预算回满。 */
+        private const val HEAL_PROGRESS_MS = 15_000L
 
         /** 健康看门狗给出的原因：这些都不是网络问题，提示文案要区别对待。 */
         private val HEALTH_REASONS = setOf("没有声音", "拿不到音频信息", "进度卡住", "播放器停住了")
